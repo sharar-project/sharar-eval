@@ -253,22 +253,22 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| R1 | `infer-bench` command, the spec and its presets | missing | Nine overlapping speed commands (`speed`, `bench`, `efficiency`, `h2h`, `competitive`, `engine-matrix`, `sharegpt`, `local`, `agent`), each with its own options and output |
-| R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | AIPerf's raw export (`profile_export_raw.jsonl`) has chunk times and text; `suite` shards keep graded outputs; `agents.jsonl` per agent turn. No common format |
-| R3 | Steady-state window with natural stops and slot refill | partial | `warm-decode` times the window where all N decode, but for one burst with `ignore_eos`; `h2h --streams` runs a closed loop with natural stops and a window after warm-up. Neither is general |
+| R1 | `infer-bench` command, the spec and its presets | partial | Built: `sharar-eval infer-bench run, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler` (`evals/infer_bench/`). Missing: `grade`, `gate`, `record`, `compare`; the other speed commands still exist beside it |
+| R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | Built for `infer-bench`: `requests.jsonl` per cell (item id, prompt sha256, request fields, chunk times and sizes, reply, usage, finish) and `run.json` with the spec hash; a rerun resumes. Missing: the baseline cache keyed by spec hash, and the other commands' logs |
+| R3 | Steady-state window with natural stops and slot refill | exists | `infer-bench`'s closed loop and window (`evals/infer_bench/metrics.py`): from every stream decoding to the first stream draining, tokens placed on chunks by their text; also the per-request decode rate. Unmeasured on a GB10 so far |
 | R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | partial | Isolation by flush or nonce (`bench`); closed loops (`aggregated-decode`, `h2h`); sessions only in `agent-replay`; mixed arrival only in `local`'s manifest |
-| R5 | Sampling as an argument, recorded in every cell | partial | Hard-coded per command: `run` greedy or `--temperature` (top_p 0.95, top_k 20); `bench` greedy; `aggregated-decode` 0 and 0.7; `warm-decode` the checkpoint's (1.0, 0.95, 20); `agent-replay` 0.7, 0.8, 20 |
-| R6 | Degeneration guard on every speed cell | missing | `bench` counts replies shorter than requested; `agent-traffic check` covers tool-call faults only |
+| R5 | Sampling as an argument, recorded in every cell | partial | `infer-bench --sampling` (greedy, or T,top_p,top_k) with a per-item seed and `--seed`; in the spec hash. Missing: `model-card` (the checkpoint's generation config); the other commands keep their hard-coded presets |
+| R6 | Degeneration guard on every speed cell | partial | `infer-bench` flags failed, empty and repetitive replies (zlib ratio under 0.10 on 400+ characters) and marks a cell invalid past 10% flagged. Missing: the checks against a reference run (early stops, long replies, tau far above) |
 | R7 | Spec-hash baseline cache and `infer-bench compare` over speed, tau and quality | partial | `compare` pairs quality; `bench report` and `efficiency report` print speed ratios; Hibana's `lossy_gate.py` caches baselines by name |
 
 ### Corpora
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `ruler2` is graded only, at 32K/64K/128K (`LENGTHS`); never timed |
+| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `infer-bench --corpus ruler` times the pinned sets at 8k-128k and keeps what grading needs. Missing: 256K, and grading from the log |
 | C2 | MRCR, graded and timed | missing | Not in sharar-eval or Hibana |
 | C3 | LongProc, graded and timed | missing | Not in sharar-eval or Hibana |
-| C4 | Long-context speed on more than one corpus | partial | `long-context` times decode and diffs `spec_stats` at 10K-262K, but on one CPython needle prompt, and sends Hibana's `accept_top_k` |
+| C4 | Long-context speed on more than one corpus | partial | `infer-bench --corpus code-long`: CPython slices at 8k-256k with a 1,024-token walkthrough, plus `ruler`. Still missing: MRCR and LongProc (C2, C3) |
 | C5 | Speed with thinking on across corpora | partial | `warm-decode` defaults to thinking on; `bench` sends `enable_thinking: false` |
 | C6 | Multilingual speed cells (MGSM, WMT24++ prompts) | partial | SPEED-Bench's multilingual category only |
 | C7 | SPEED-Bench throughput past 32K | missing | 1K-32K, as SPEED-Bench ships it |
@@ -299,7 +299,7 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| E1 | tau in every cell | partial | `warm-decode` and `long-context` diff Hibana's `spec_stats` per burst; `bench`, `suite` and `agent-replay` do not |
+| E1 | tau in every cell | partial | `infer-bench`, `warm-decode` and `long-context` diff Hibana's `spec_stats` per cell or burst; `bench`, `suite` and `agent-replay` do not |
 | E2 | tau adapters for SGLang, vLLM, llama.cpp | missing | |
 | E3 | Power and memory samplers | missing | |
 | E4 | More pre-flight checks: seed honoured, `logprobs`, prompt tokens against the pinned tokenizer, speculation counters, `cached_tokens` | partial | `check` has eight checks (thinking off, stream usage, `max_tokens`, `ignore_eos`, sampling parameters, three tool-call checks) |

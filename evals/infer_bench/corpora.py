@@ -1,0 +1,82 @@
+"""The prompts of each corpus. Every request opens with its own tag, so no two requests share a cached prefix, within a
+cell or across runs.
+
+- chat, prose, code, math: the 8 hand-written prompts per test of evals/speed/decode.py, with its output caps
+  (256 / 1,024 / 1,024 / 768) and natural stops. Context "short".
+- ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
+  tasks interleaved, at 8k / 16k / 32k / 64k / 128k. Answers are short, so these cells are mostly prefill and the
+  start of decode; each item keeps what grading needs.
+- code-long: CPython source from the pinned needle corpus (evals/long_context.py) cut to the context, then a request
+  to walk through it, capped at 1,024 tokens: long decode at long context on real code.
+"""
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+
+from evals.speed import decode
+
+SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
+LONG = ("ruler", "code-long")
+CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
+RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k")
+WALKTHROUGH = ("\n\nWalk through the code above file by file: for each function or class, say what it does and how it "
+               "is used. Be thorough.")
+WALKTHROUGH_TOKENS = 1024
+
+
+def known(corpus: str) -> bool:
+    return corpus in SHORT or corpus in LONG
+
+
+def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
+    """The cells' contexts for a corpus: "short" for a short corpus, else the wanted ones it supports."""
+    if corpus in SHORT:
+        return ["short"]
+    supported = RULER_CONTEXTS if corpus == "ruler" else tuple(CONTEXTS)
+    return [c for c in wanted if c in supported]
+
+
+def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
+    """n requests' items: id, the user message (tag first), the output cap, and for graded corpora what grading needs."""
+    if corpus in SHORT:
+        prompts, cap = SHORT[corpus]
+        return [{"id": f"{corpus}:{k % len(prompts)}", "content": f"[request {tag}-{k}] {prompts[k % len(prompts)]}",
+                 "max_tokens": cap} for k in range(n)]
+    if corpus == "ruler":
+        rows = ruler_rows(CONTEXTS[context])
+        from evals import ruler2
+        return [{"id": rows[k % len(rows)]["id"], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['question']}",
+                 "max_tokens": ruler2.MAX_TOKENS, "grade": {"kind": "ruler2", "match": rows[k % len(rows)]["match"],
+                                                            "expected": rows[k % len(rows)]["expected"]}}
+                for k in range(n)]
+    if corpus == "code-long":
+        slices = code_slices(CONTEXTS[context] - WALKTHROUGH_TOKENS - 64)
+        return [{"id": f"code-long:{k % len(slices)}", "content": f"[request {tag}-{k}]\n{slices[k % len(slices)]}{WALKTHROUGH}",
+                 "max_tokens": WALKTHROUGH_TOKENS} for k in range(n)]
+    raise SystemExit(f"infer-bench: unknown corpus {corpus!r}")
+
+
+@lru_cache(maxsize=None)
+def ruler_rows(length: int) -> list[dict]:
+    from evals import ruler2
+    path = ruler2.DATA / f"ruler2-{length}.jsonl"
+    if not path.exists():
+        raise SystemExit(f"infer-bench: {path} is missing; run `sharar-eval ruler2 prepare --length {length}`")
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@lru_cache(maxsize=None)
+def code_slices(tokens: int) -> list[str]:
+    """Consecutive, non-overlapping slices of the corpus, each `tokens` long in the pinned tokenizer."""
+    from tokenizers import Tokenizer
+
+    from evals import long_context
+    if not long_context.DEFAULT_CORPUS.exists():
+        raise SystemExit(f"infer-bench: {long_context.DEFAULT_CORPUS} is missing; run `sharar-eval datasets fetch`")
+    tok = Tokenizer.from_file(str(long_context.DEFAULT_TOKENIZER))
+    ids = tok.encode(long_context.DEFAULT_CORPUS.read_text()).ids
+    count = max(1, len(ids) // tokens)
+    if len(ids) < tokens:
+        raise SystemExit(f"infer-bench: the code corpus has {len(ids)} tokens, a {tokens}-token slice does not fit")
+    return [tok.decode(ids[i * tokens:(i + 1) * tokens]) for i in range(count)]

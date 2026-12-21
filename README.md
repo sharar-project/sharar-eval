@@ -310,6 +310,7 @@ setting per model, and `serve.sh`; `engines/common/run.sh ENGINE MODEL` reserves
 | `identity` | Exact greedy output identity between two servers: `run` against each, then `compare` |
 | `tts` | Test-time scaling on MATH-500: greedy against self-consistency with n choices |
 | `agent-traffic` | A recording proxy for agent traffic and a tool-call check of what it recorded: leaked tool-call markup, bad JSON arguments, unknown tools, missing parameters, wrong stop reasons, HTTP errors |
+| `infer-bench` | One runner for speed on real corpora (short prompts, RULER v2 at 8K-128K, CPython at 8K-256K) at N requests in flight, measured in the steady-state window with natural stops, with tau from the engine's speculation counters and a degeneration guard; one log per run. `list` the presets, `run`, `report` (a second run gives ratios). The design and what is still missing: [`docs/infer-bench.md`](docs/infer-bench.md) |
 
 `accuracy`, `hard` and the other task commands run one task on their own, with a `compare` for their
 own result files:
