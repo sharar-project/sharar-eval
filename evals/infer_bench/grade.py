@@ -1,13 +1,13 @@
 """Grading from the log, after the run, and the paired comparison of two runs.
 
 `infer-bench grade RUN` scores every logged request that carries grading data (graded corpora: gsm8k, mgsm, humaneval,
-ruler) with the scorers `sharar-eval run` uses, on the reply only (thinking is not graded), and writes grades.json per
+ruler, mrcr, longproc) with the scorers `sharar-eval run` uses (MRCR's and LongProc's own rules: longctx.py), on the reply only (thinking is not graded), and writes grades.json per
 cell. A failed or empty request scores as wrong. Grading needs no server, so code is executed after the engine has
 been timed, not while.
 
 `infer-bench compare BASE CAND` pairs two runs of the same spec cell by cell: speed ratios and tau from the cells, and
 for graded cells the paired quality difference request by request (the same index is the same item in two runs of one
-spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for RULER's 0-100 scores. The verdict
+spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for the 0-100 scores of RULER, MRCR and LongProc. The verdict
 follows Hibana's lossy gate: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled
 right/wrong difference is below -2.0 points; the pooled interval's half-width is the smallest loss the run can see.
 """
@@ -22,7 +22,7 @@ POOLED_FLOOR = -2.0  # points
 
 
 def score(grade: dict, text: str):
-    """True/False for right/wrong tasks, 0-100 for RULER."""
+    """True/False for right/wrong tasks, 0-100 for RULER, MRCR and LongProc."""
     from evals import accuracy_eval as acc
     kind = grade["kind"]
     if kind == "number":
@@ -32,6 +32,11 @@ def score(grade: dict, text: str):
     if kind == "ruler2":
         from evals import ruler2
         return ruler2.score(grade["match"], text, grade["expected"])
+    if kind in ("mrcr", "longproc"):
+        from evals.infer_bench import longctx
+        if kind == "mrcr":
+            return longctx.mrcr_score(text, grade["answer"], grade["prefix"])
+        return longctx.longproc_score(grade["task"], text, grade["reference"])
     raise ValueError(f"unknown grade kind {kind!r}")
 
 

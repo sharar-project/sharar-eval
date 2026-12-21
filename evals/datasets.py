@@ -44,6 +44,11 @@ AGENTPERF_TASKS = ("task_meeting_council_budget", "task_meeting_council_votes", 
                    "sphinx-doc__sphinx-10614")
 AGENTPERF_FILES = ["replay/agentperf-default-v1/manifest-arm64.json",
                    *(f"replay/agentperf-default-v1/traces/{t}.jsonl" for t in AGENTPERF_TASKS)]
+MRCR = "https://huggingface.co/datasets/openai/mrcr/resolve/f4c69fae7cf81f7ca26b9fee34b392a50f6b8a1d"
+MRCR_FILES = [f"mrcr/{n}needle_{k}.parquet" for n in (2, 4, 8) for k in (0, 1)]  # about 1.4 GB in all
+LONGPROC = "https://huggingface.co/datasets/PrincetonPLI/LongProc/resolve/44680d434edc994c0ebac7f6eaa214c3a2fbdc88"
+LONGPROC_FILES = [f"longproc/{task}_{level}.parquet" for task in ("html_to_tsv", "path_traversal", "tom_tracking")
+                  for level in ("0.5k", "2k", "8k")]
 FILES = {  # dataset path: pinned source URL
     "accuracy/gsm8k_test.jsonl": f"{GH}/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl",
     "accuracy/HumanEval.jsonl.gz": f"{GH}/openai/human-eval/6d43fb980f9fee3c892a914eda09951f772ad10d/data/HumanEval.jsonl.gz",
@@ -64,6 +69,9 @@ FILES = {  # dataset path: pinned source URL
     "long_context/tokenizer.json": "https://huggingface.co/RadixArk/Qwen3.8-27B-NVFP4/resolve/319f741cce68d7914884900c138a1fbb70a42f30/tokenizer.json",
     # Agent replay (evals/agent_replay.py): Artificial Analysis agentperf-local v0.3.4's default replay, 8 tasks, 168 turns
     **{name: f"{AGENTPERF}/{name.split('/', 2)[2]}" for name in AGENTPERF_FILES},
+    # Long-context corpora of infer-bench (evals/infer_bench/longctx.py): OpenAI MRCR and LongProc's rendered prompts
+    **{name: f"{MRCR}/{name[5:].split('_')[0]}/{name[5:]}" for name in MRCR_FILES},
+    **{name: f"{LONGPROC}/{name[9:-8]}/test-00000-of-00001.parquet" for name in LONGPROC_FILES},
 }
 # Needle corpus: CPython 3.12.7's Lib/*.py in path order, cut after the file that passes CORPUS_CHARS
 # (about 800K tokens, enough for the default lengths 10K-262K on fresh slices).

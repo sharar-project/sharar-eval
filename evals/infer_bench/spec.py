@@ -46,6 +46,8 @@ PRESETS = {
     "drafter": {"corpus": ("code", "math", "ruler", "code-long"), "context": ("8k", "16k", "32k", "64k", "128k"),
                 "dispatch": ("closed:1",)},
     "scheduler": {"corpus": ("chat", "code", "math"), "dispatch": ("closed:1", "closed:4", "closed:16", "closed:64")},
+    "long": {"corpus": ("ruler", "code-long", "mrcr", "longproc"), "context": ("8k", "32k", "128k", "256k"),
+             "dispatch": ("closed:1",)},
     "cache": {"corpus": ("agent",), "dispatch": ("sessions:8/8", "sessions:32/8", "sessions:64/8"), "duration": 300},
     # Accuracy levels (docs/infer-bench.md#accuracy-levels): every item once at 4 in flight, graded after the run.
     "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),

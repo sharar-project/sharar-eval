@@ -153,3 +153,67 @@ def test_record_convert_then_replay_as_sessions(server, tmp_path):
     cell = json.loads((out / "cells/recorded-replay-replay-sessions2x1/cell.json").read_text())
     assert cell["sessions"] == 2 and cell["requests"] > 0 and cell["invalid"] is None
     assert cell["spec"]["accept_length"] == pytest.approx(4.0)
+
+
+def test_mrcr_grade_needs_the_code_first_then_scores_the_rest_by_similarity():
+    from evals.infer_bench import grade
+    g = {"kind": "mrcr", "prefix": "aYoo", "answer": "aYooThe second poem about tapirs", "group": "2needle"}
+    assert grade.score(g, "The second poem about tapirs") == 0.0  # no code: 0 however close the text
+    assert grade.score(g, " aYooThe second poem about tapirs") == 0.0  # MRCR's rule is startswith, no stripping
+    assert grade.score(g, "aYooThe second poem about tapirs") == 100.0
+    assert 50.0 < grade.score(g, "aYooThe first poem about tapirs") < 100.0
+
+
+def test_mrcr_items_are_bucketed_by_tokens_and_sent_as_their_own_conversation():
+    from evals.infer_bench import longctx
+
+    def row(n_needles, words):
+        prompt = [{"role": "user", "content": "w " * (words - 10)}, {"role": "assistant", "content": "w " * 5},
+                  {"role": "user", "content": "Prepend ab12 to the 2nd poem about tapirs."}]
+        return {"prompt": json.dumps(prompt), "answer": "ab12 w w w", "random_string_to_prepend": "ab12",
+                "n_needles": n_needles, "n_chars": 4 * words}
+
+    rows = [("a", row(2, 9000)), ("b", row(2, 12000)), ("c", row(4, 10000)), ("d", row(8, 16370)), ("e", row(8, 8000))]
+    count = lambda texts: sum(len(t.split()) for t in texts)  # noqa: E731  one token a word
+    got = longctx.mrcr_bucket(rows, 16384, count)
+    # (8192, 16384]: e is in the bin below; the needle counts in turn
+    assert [x["id"] for x in got] == ["a", "c", "d", "b"]
+    assert got[0]["grade"] == {"kind": "mrcr", "prefix": "ab12", "answer": "ab12 w w w", "group": "2needle"}
+    item = longctx.tagged(got[0], "[request t-0]")
+    b = run.body(spec.build(None, corpus=("mrcr",)), "m", item)
+    assert [m["role"] for m in b["messages"]] == ["user", "assistant", "user"]
+    assert b["messages"][0]["content"].startswith("[request t-0] w ") and got[0]["messages"][0]["content"].startswith("w ")
+    assert run.cells(spec.build(None, corpus=("mrcr", "longproc"), context=("16k",))) == [
+        ("mrcr", "16k", "closed:1"), ("longproc", "out0.5k", "closed:1"), ("longproc", "out2k", "closed:1"),
+        ("longproc", "out8k", "closed:1")]  # longproc takes its own output levels when none is asked for
+
+
+def test_longproc_graders_follow_their_task_rules():
+    from evals.infer_bench import longctx
+    ref = "name\tprice\nThe Red Mug\t$4.00\nBlue Cup\t$3.50\nGreen Jar\t$9.00"
+    assert longctx.longproc_score("html_to_tsv", f"```tsv\n{ref}\n```", ref) == 100.0
+    shuffled = "Name\tPrice\nGreen jar\t$9.00\nred mug\t4.00\nBlue Cup\t$3.50"  # any order; case, articles, punctuation
+    assert longctx.longproc_score("html_to_tsv", f"Sure:\n```tsv\n{shuffled}\n```", ref) == 100.0
+    wrong = "name\tprice\nRed Mug\t$4.00\nBlue Cup\t$3.99"  # 1 of 2 predicted right, 1 of 3 found: F1 0.4
+    assert longctx.longproc_score("html_to_tsv", wrong, ref) == pytest.approx(40.0)
+    assert longctx.longproc_score("html_to_tsv", "name\nRed Mug\nBlue Cup", ref) == 0.0  # columns differ
+    route = "From A, take a bus to B.\nFrom B, take a train to C."
+    assert longctx.longproc_score("path_traversal", f"Thinking...\n<Route>\n{route}\n</Route>", route) == 100.0
+    assert longctx.longproc_score("path_traversal", route, route) == 0.0  # no tags: not extracted
+    assert longctx.longproc_score("path_traversal", f"<Route>{route.replace('C.', 'D.')}</Route>", route) == 0.0
+    trace = "Leon's belief:\n- Step 0: {Leon location: playroom; Leon's belief on fuse: the rack}\nFinal Answer: rack"
+    assert longctx.longproc_score("tom_tracking", trace.replace("the rack", "Rack."), trace) == 100.0
+    assert longctx.longproc_score("tom_tracking", trace.replace("rack}", "shelf}"), trace) == 0.0
+
+
+def test_longproc_references_score_full_marks_on_the_pinned_set():
+    from evals import datasets
+    from evals.infer_bench import longctx
+    if not all((datasets.ROOT / f"longproc/{t}_0.5k.parquet").is_file() for t in longctx.LONGPROC_TASKS):
+        pytest.skip("LongProc is not fetched (sharar-eval datasets fetch)")
+    rows = longctx.longproc_rows("out0.5k")
+    wrap = {"html_to_tsv": "```tsv\n{}\n```", "path_traversal": "<Route>\n{}\n</Route>", "tom_tracking": "{}"}
+    assert len(rows) == 500 and {r["max_tokens"] for r in rows} == {1024}
+    for r in rows:
+        g = r["grade"]
+        assert longctx.longproc_score(g["task"], wrap[g["task"]].format(g["reference"]), g["reference"]) == 100.0, r["id"]
