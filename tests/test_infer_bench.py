@@ -50,6 +50,11 @@ def test_sampling_and_dispatch_are_parsed_and_part_of_the_hash():
     for bad in ("poisson:0", "poisson:2/0", "poisson:x", "sessions:2/4", "sessions:0x/4", "closed:0"):
         with pytest.raises(SystemExit):
             spec.build("smoke", dispatch=(bad,))
+    # "all" sends every item of a cell's pool once, whatever its size at that context (L3's MRCR and LongProc)
+    from evals.infer_bench import corpora
+    every = spec.build("smoke", requests=run.counts("code=all,chat=3"))
+    assert spec.requests(every, "code", 4) is None and spec.requests(every, "chat", 4) == 3
+    assert len(corpora.items("code", "short", None, "t")) == len(corpora.SHORT["code"][0])
 
 
 class SpecHandler(mock_server.Handler):
@@ -807,6 +812,9 @@ def test_gate_escalates_while_close_and_stops_at_a_decisive_level(tmp_path, monk
     args = ["gate", "--url", "u", "--candidate-url", "v", "--base-version", "main", "--out", str(tmp_path / "g")]
     assert run.main(args) == 0
     assert ran == ["L1", "L2"] and json.loads((tmp_path / "g/gate.json").read_text())["verdict"] == "passed@L2"
+    # the gate's own gate.json badges a scorecard: passed@Lk is a pass at its level
+    from evals.infer_bench import scorecard
+    assert scorecard.gate_badge(json.loads((tmp_path / "g/gate.json").read_text()), {})[0] == "@L2"
     outcomes["L1"] = {**wide, "verdict": "rejected", "close": False}
     ran.clear()
     run.main(args)
