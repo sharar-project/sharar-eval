@@ -1,0 +1,16 @@
+{
+ "version": "headline-v1",
+ "about": "The scorecard's headline cells (evals/infer_bench/scorecard.py): what `--preset standard` runs, `--preset rsi` runs on the hidden split, and the RSI objective's weighted geometric mean reads. A change makes headline_v2.json.",
+ "cells": [
+  {"corpus": "code", "context": "short", "dispatch": "closed:1", "weight": 1, "why": "single-stream decode on code, where headline numbers come from"},
+  {"corpus": "chat", "context": "short", "dispatch": "closed:4", "weight": 1, "why": "the general baseline, a few users"},
+  {"corpus": "math500", "context": "short", "dispatch": "closed:1", "weight": 1, "why": "reasoning with thinking on, where users spend their tokens"},
+  {"corpus": "code-long", "context": "32k", "dispatch": "closed:1", "weight": 1, "why": "long decode over real code at long context"},
+  {"corpus": "ruler", "context": "128k", "dispatch": "closed:1", "weight": 1, "why": "retrieval at long context, where tau collapses"},
+  {"corpus": "mrcr", "context": "64k", "dispatch": "closed:1", "weight": 1, "why": "multi-round coreference at long context"},
+  {"corpus": "multilingual", "context": "short", "dispatch": "closed:4", "weight": 1, "why": "drafters are weakest here"},
+  {"corpus": "agent", "context": "replay", "dispatch": "sessions:64/16", "weight": 1, "why": "agent replay past the cache (64 open conversations stand for 2x capacity)"},
+  {"corpus": "chat", "context": "short", "dispatch": "closed:64", "weight": 1, "why": "the scheduler at full batch"}
+ ],
+ "corpus_fields": {"math500": {"thinking": "on"}}
+}

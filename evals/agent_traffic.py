@@ -1,12 +1,13 @@
 """Record an agent's traffic to a server and check the tool calls in it (sharar#28: tool-call parsing under
 real agents). evals.tbench runs one recording proxy per agent task and adds the check's counts to each item.
 
-    sharar-eval agent-traffic proxy --bind 172.17.0.1 --port 31100 --upstream http://127.0.0.1:30004 --out DIR
+    sharar-eval agent-traffic proxy --bind 172.17.0.1 --port 31100 --upstream http://127.0.0.1:30004 --out DIR [--engine E]
     sharar-eval agent-traffic check DIR [DIR ...] [--show 5]        # DIR is searched recursively
 
 - **Proxy.** Every request goes through unchanged and every response streams back unchanged. Each POST is
   kept as <seq>.req.json.gz (the body) and <seq>.resp.gz (the raw response bytes, SSE included), with one
-  line per request in index.jsonl (path, status, time to first byte).
+  line per request in index.jsonl (path, status, time to first byte). serving.json records what served the
+  recording: the upstream URL, its /v1/models and, with --engine, its self-description (evals/bench.py describe).
 - **Check.** It reads Anthropic Messages and OpenAI chat responses, streamed or not, and counts:
   - leak: tool-call markup (<tool_call>, <function=, <parameter=) in text or thinking instead of a tool call
   - bad_json: tool arguments that do not parse as a JSON object
@@ -47,11 +48,12 @@ class Recorder(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, bind: str, port: int, upstream: str, out: Path):
+    def __init__(self, bind: str, port: int, upstream: str, out: Path, engine: str | None = None):
         u = urllib.parse.urlsplit(upstream)
         self.upstream = (u.hostname, u.port or 80)
         self.out = out
         out.mkdir(parents=True, exist_ok=True)
+        (out / "serving.json").write_text(json.dumps(serving(upstream, engine), indent=1) + "\n")
         self.seq = itertools.count(len(list(out.glob("*.req.json.gz"))))
         self.lock = threading.Lock()
         super().__init__((bind, port), _Handler)
@@ -59,6 +61,20 @@ class Recorder(ThreadingHTTPServer):
     def index(self, rec: dict) -> None:
         with self.lock, open(self.out / "index.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
+
+
+def serving(upstream: str, engine: str | None) -> dict:
+    from evals import bench
+    out = {"upstream": upstream, "engine": engine, "recorded": time.time()}
+    try:
+        out["models"] = [m["id"] for m in bench.http(upstream.rstrip("/") + "/v1/models", timeout=10)["data"]]
+    except Exception as exc:  # noqa: BLE001  recorded, not fatal: the proxy still forwards
+        out["models"] = {"error": repr(exc)}
+    if engine:
+        if engine not in bench.SUITE["engines"]:
+            raise SystemExit(f"agent-traffic: unknown engine {engine!r} (known: {', '.join(bench.SUITE['engines'])})")
+        out["server"] = bench.describe(upstream.rstrip("/"), engine)
+    return out
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -314,12 +330,13 @@ def main() -> int:
     p.add_argument("--port", type=int, required=True)
     p.add_argument("--upstream", required=True, help="the server, e.g. http://127.0.0.1:30004")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--engine", help="an engine of evals/workloads/bench_v1.json: its self-description goes in serving.json")
     c = sub.add_parser("check", help="tool-call health of recorded traffic")
     c.add_argument("dirs", nargs="+", type=Path)
     c.add_argument("--show", type=int, default=0, help="examples per anomaly and tool-error lines to print")
     args = ap.parse_args()
     if args.cmd == "proxy":
-        Recorder(args.bind, args.port, args.upstream, args.out).serve_forever()
+        Recorder(args.bind, args.port, args.upstream, args.out, args.engine).serve_forever()
         return 0
     print("dir\t" + "\t".join(("requests", "tool_calls", *ANOMALIES, "unfinished")) + "\tagent-reported tool errors")
     for d in args.dirs:
