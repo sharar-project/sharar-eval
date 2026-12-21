@@ -1,15 +1,17 @@
 """Grading from the log, after the run, and the paired comparison of two runs.
 
-`infer-bench grade RUN` scores every logged request that carries grading data (the graded corpora and ruler) with the
-scorers `sharar-eval run`, `accuracy`, `hard` and `tts` use, on the reply only (thinking is not graded: text before a
+`infer-bench grade RUN` scores every logged request that carries grading data (the graded corpora, ruler, mrcr and
+longproc) with the scorers `sharar-eval run`, `accuracy`, `hard` and `tts` use (MRCR's and LongProc's own rules:
+longctx.py), on the reply only (thinking is not graded: text before a
 `</think>` left in the reply is dropped, and a reply capped inside its thinking scores as wrong, as hard_eval grades),
 and writes grades.json per cell. A failed or empty request scores as wrong. Grading needs no server, so code is
 executed after the engine has been timed, not while. Kinds: right/wrong (number, humaneval, mbpp, choice, ifeval,
-ifbench, math, toolcall) and 0-100 scores (ruler2, chrf).
+ifbench, math, toolcall) and 0-100 scores (ruler2, chrf, mrcr, longproc).
 
 `infer-bench compare BASE CAND` pairs two runs of the same spec cell by cell: speed ratios and tau from the cells, and
 for graded cells the paired quality difference request by request (the same index is the same item in two runs of one
-spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for 0-100 scores (RULER, chrF++). The verdict
+spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for 0-100 scores (RULER, chrF++, MRCR,
+LongProc). The verdict
 follows Hibana's lossy gate: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled
 right/wrong difference is below -2.0 points. Power: a paired right/wrong comparison of n items detects a loss of about
 1.96 x sqrt(d / n), d the share of items whose answer changed; a level states it at d = 5% before a run (`infer-bench
@@ -29,7 +31,7 @@ DISCORDANT = 0.05  # the share of changed answers a level's power is stated at b
 
 
 def score(grade: dict, text: str, rec: dict | None = None):
-    """True/False for right/wrong tasks, 0-100 for RULER and chrF++. `rec` is the logged request (toolcall's calls)."""
+    """True/False for right/wrong tasks, 0-100 for RULER, chrF++, MRCR and LongProc. `rec` is the logged request (toolcall's calls)."""
     from evals import accuracy_eval as acc
     kind = grade["kind"]
     if kind == "number":
@@ -57,6 +59,11 @@ def score(grade: dict, text: str, rec: dict | None = None):
     if kind == "toolcall":
         from evals.infer_bench import graded
         return graded.toolcall_right(grade, rec or {})
+    if kind in ("mrcr", "longproc"):
+        from evals.infer_bench import longctx
+        if kind == "mrcr":
+            return longctx.mrcr_score(text, grade["answer"], grade["prefix"])
+        return longctx.longproc_score(grade["task"], text, grade["reference"])
     raise ValueError(f"unknown grade kind {kind!r}")
 
 

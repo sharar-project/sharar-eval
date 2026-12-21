@@ -11,6 +11,8 @@ cell or across runs.
 - mbpp, mmlupro, gpqa, ifeval, ifbench, wmt, math500, multilingual, toolcall: evals/infer_bench/graded.py.
 - code-long: CPython source from the pinned needle corpus (evals/long_context.py) cut to the context, then a request
   to walk through it, capped at 1,024 tokens: long decode at long context on real code.
+- mrcr, longproc: OpenAI MRCR's multi-turn conversations at 8k-256k and LongProc's three procedural tasks at its
+  output levels out0.5k / out2k / out8k, both graded (evals/infer_bench/longctx.py).
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from evals.speed import decode
 
 SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
 GRADED = ("gsm8k", "mgsm", "humaneval", *graded.CORPORA)
-LONG = ("ruler", "code-long")
+LONG = ("ruler", "code-long", "mrcr", "longproc")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
 RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k", "256k")
 # RULER at 256k: 5,120 tokens under 262,144, so the prompt, the chat template and a 4,096-token answer fit a
@@ -41,12 +43,16 @@ def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
     """The cells' contexts for a corpus: "short" for a short corpus, else the wanted ones it supports."""
     if corpus in SHORT or corpus in GRADED:
         return ["short"]
+    if corpus == "longproc":
+        from evals.infer_bench import longctx
+        return longctx.longproc_contexts(wanted)
     supported = RULER_CONTEXTS if corpus == "ruler" else tuple(CONTEXTS)
     return [c for c in wanted if c in supported]
 
 
 def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
-    """n requests' items: id, the user message (tag first), the output cap, and for graded corpora what grading needs."""
+    """n requests' items: id, the user message (tag first) or a whole conversation (`messages`, MRCR), the output cap,
+    and for graded corpora what grading needs."""
     if corpus in SHORT:
         prompts, cap = SHORT[corpus]
         return [{"id": f"{corpus}:{k % len(prompts)}", "content": f"[request {tag}-{k}] {prompts[k % len(prompts)]}",
@@ -62,6 +68,9 @@ def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
                                                             "expected": rows[k % len(rows)]["expected"],
                                                             "group": rows[k % len(rows)]["group"]}}
                 for k in range(n)]
+    if corpus in ("mrcr", "longproc"):
+        from evals.infer_bench import longctx
+        return longctx.items(corpus, context, n, tag)
     if corpus == "code-long":
         slices = code_slices(CONTEXTS[context] - WALKTHROUGH_TOKENS - 64)
         return [{"id": f"code-long:{k % len(slices)}", "content": f"[request {tag}-{k}]\n{slices[k % len(slices)]}{WALKTHROUGH}",

@@ -8,6 +8,7 @@
     sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
     sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict and its power
     sharar-eval infer-bench run --url URL --corpus math500,mmlupro,toolcall --requests 200 --out runs/ib/hard
+    sharar-eval infer-bench run --url URL --corpus mrcr,longproc --context 32k,128k,out2k --out runs/ib/long
     sharar-eval infer-bench list                                                  # presets with their power, corpora
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -222,7 +223,7 @@ def grade_cmd(args) -> int:
     from evals.infer_bench import grade
     grades = grade.grade_run(Path(args.run), force=args.force)
     if not grades:
-        print(f"{args.run}: no graded cells (graded corpora: {', '.join([*corpora.GRADED, 'ruler'])})")
+        print(f"{args.run}: no graded cells (graded corpora: {', '.join([*corpora.GRADED, 'ruler', 'mrcr', 'longproc'])})")
     for name, g in grades.items():
         groups = "  ".join(f"{k} {v:.1f}" for k, v in g["by_group"].items())
         print(f"{name:<28} n={g['n']:<5} {g['mean']:6.2f}{'%' if g['kind'] == 'binary' else ''}  {groups}")
@@ -286,6 +287,9 @@ def list_(args) -> int:
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")
+    print(f"  {'mrcr':<10} graded, OpenAI MRCR conversations (2, 4, 8 needles) at {', '.join(corpora.CONTEXTS)}")
+    print(f"  {'longproc':<10} graded, LongProc html_to_tsv, path_traversal, tom_tracking at output levels "
+          f"out0.5k, out2k, out8k")
     return 0
 
 
@@ -298,7 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", required=True)
     r.add_argument("--preset", choices=list(specs.PRESETS))
     r.add_argument("--corpus", type=csv, help="comma-separated corpora (infer-bench list)")
-    r.add_argument("--context", type=csv, help="comma-separated contexts for long corpora: 8k,16k,32k,64k,128k,256k")
+    r.add_argument("--context", type=csv, help="comma-separated contexts for long corpora: 8k,16k,32k,64k,128k,256k; "
+                   "longproc: out0.5k,out2k,out8k (all three when none is given)")
     r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight) or sessions:S/N (S open conversations)")
     r.add_argument("--sampling", help="greedy, or T,top_p,top_k (sampled requests carry a seed per item)")
     r.add_argument("--seed", type=int, help="another set of per-item seeds for a sampled run")
