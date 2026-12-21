@@ -16,6 +16,7 @@ from evals.infer_bench import hidden
 
 VERSION = "infer-bench-v0"  # changes when what a spec sends changes meaning; part of the hash
 
+MEASURES = {"power", "memory"}
 SAMPLING = {"greedy": {"temperature": 0.0}}  # named presets; "T,top_p,top_k" is parsed by sampling()
 CARD_FIELDS = {"temperature": float, "top_p": float, "top_k": int, "min_p": float}  # what model-card takes from a config
 
@@ -39,13 +40,16 @@ class Spec:
     split_key: str | None = None  # the hidden key's fingerprint, set by build(): another key sends other items
     cells: tuple[str, ...] = ()  # "corpus context dispatch" each, replacing the corpus x context x dispatch product
     corpus_fields: dict = field(default_factory=dict)  # corpus -> fields replacing the spec's in its cells (thinking)
+    measure: tuple[str, ...] = ()  # power, memory: sampled beside the cell (evals/infer_bench/power.py)
 
     def as_dict(self) -> dict:
         d = asdict(self)
         return {k: list(v) if isinstance(v, tuple) else v for k, v in d.items()}
 
     def digest(self) -> str:
-        blob = json.dumps({"version": VERSION, **self.as_dict()}, sort_keys=True).encode()
+        d = self.as_dict()
+        d.pop("measure")  # sampling power changes nothing the engine sees: a measured run pairs with others
+        blob = json.dumps({"version": VERSION, **d}, sort_keys=True).encode()
         return "sha256:" + hashlib.sha256(blob).hexdigest()[:16]
 
 
@@ -91,7 +95,7 @@ def build(preset: str | None, **overrides) -> Spec:
     base.update({k: v for k, v in overrides.items() if v is not None})
     if "corpus" not in base:
         raise SystemExit("infer-bench: give --preset or --corpus")
-    for key in ("corpus", "context", "dispatch", "cells"):
+    for key in ("corpus", "context", "dispatch", "cells", "measure"):
         if key in base:
             base[key] = tuple(base[key])
     for c in base.get("cells", ()):
@@ -109,6 +113,8 @@ def build(preset: str | None, **overrides) -> Spec:
         else:
             concurrency(d)
     sampling(base.get("sampling", "greedy"))
+    if bad := set(base.get("measure", ())) - MEASURES:
+        raise SystemExit(f"infer-bench: --measure takes {', '.join(sorted(MEASURES))}, not {', '.join(sorted(bad))}")
     return Spec(**base)
 
 

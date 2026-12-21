@@ -20,6 +20,9 @@
     sharar-eval infer-bench report runs/ib/x --reference runs/ib/main             # the reference checks, after the fact
     sharar-eval infer-bench run --url URL --preset cache --cache-tokens 600000 --out runs/ib/cache  # sessions:Fx/N
     sharar-eval infer-bench run --url URL --preset pressure --out runs/ib/p && sharar-eval infer-bench pressure runs/ib/p
+    sharar-eval infer-bench run --url URL --preset smoke --measure power,memory --engine-pid PID --out runs/ib/x
+    sharar-eval infer-bench check --url URL --engine sglang                       # the engine contract, before a run
+    sharar-eval infer-bench l0 --url BASE --cand-url CAND                         # KL and argmax agreement, per domain
     sharar-eval infer-bench list                                                  # presets with their power, corpora
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -27,8 +30,10 @@ cell `cells/<corpus>-<context>-<dispatch>/`: requests.jsonl (the log: per reques
 the request fields but the messages, the stream's timings, the reply, usage and finish reason) and cell.json (the
 summary). A finished cell is skipped on a rerun, so an interrupted run resumes. Before each cell the engine's prefix
 cache is flushed where the engine registry (evals/workloads/bench_v1.json) gives an endpoint; every request opens
-with its own tag either way. Speculation counters (Hibana's /get_server_info spec_stats) are read before and after
-each cell: accept_length is the mean tokens a request emits per verify round over the cell (tau). Thinking is each
+with its own tag either way. Speculation counters are read per --engine (evals/infer_bench/speculation.py: Hibana,
+vLLM server-wide around each cell; SGLang, llama.cpp per request): accept_length is the mean tokens a request emits
+per verify round over the cell (tau), None where the engine does not expose it. run.json carries the cheap subset of
+`check` (contract), and with --measure each cell its power, energy, tok/J and peak memory (power.py). Thinking is each
 corpus's own (on for math500, off for the rest) unless --thinking sets it for all; cell.json records the cell's.
 
 `--split hidden` sends only the keyed held-out share of every corpus and needs the key; `public` (the default) leaves
@@ -50,8 +55,8 @@ import threading
 import time
 from pathlib import Path
 
-from evals import bench, efficiency, suite
-from evals.infer_bench import client, corpora, metrics, openloop, reference, sessions
+from evals import bench, suite
+from evals.infer_bench import check, client, corpora, metrics, openloop, power, reference, sessions, speculation
 from evals.infer_bench import spec as specs
 
 WARMUP = "Say hello in one short sentence."
@@ -144,40 +149,54 @@ def closed_loop(url: str, key: str | None, bodies: list[dict], n: int) -> list[d
 def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context: str, dispatch: str, cell: Path) -> dict:
     spec = specs.for_corpus(spec, corpus)
     thinking = corpora.thinking(corpus, spec.thinking)
+    sampler = power.Sampler(spec.measure, getattr(args, "engine_pid", None))
     if dispatch.startswith("sessions:"):
         bench.flush(args.url, args.engine)
+        with sampler:
+            summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
+                       **sessions.run_cell(args.url, model, dataclasses.replace(spec, thinking=thinking), corpus,
+                                           dispatch, cell, f"{tag}-{cell.name}", getattr(args, "cache_tokens", None),
+                                           engine=args.engine)}
+    else:
+        if dispatch.startswith("poisson:"):
+            rate, cap = specs.poisson(dispatch)
+            count = openloop.requests(spec, corpus, rate)
+        else:
+            n = specs.concurrency(dispatch)
+            count = specs.requests(spec, corpus, n)
+        items = corpora.items(corpus, context, count, f"{tag}-{cell.name}", spec.split)
+        bodies = [{**body(spec, model, it, thinking), **speculation.request_fields(args.engine)} for it in items]
+        bench.flush(args.url, args.engine)
+        before = speculation.snapshot(args.url, args.engine)
+        with sampler:
+            if dispatch.startswith("poisson:"):  # the schedule is seeded by the spec and the cell, not the run's tag
+                recs = openloop.send(args.url, args.api_key, bodies,
+                                     openloop.schedule(rate, count, f"{spec.seed}:{cell.name}"), cap)
+            else:
+                recs = closed_loop(args.url, args.api_key, bodies, n)
+        after = speculation.snapshot(args.url, args.engine)
+        logged = [{"item": it["id"], "prompt_sha256": prompt_sha256(it, b),
+                   "request": {k: v for k, v in b.items() if k not in ("messages", "tools")},
+                   **({"grade": it["grade"]} if "grade" in it else {}), **r} for it, b, r in zip(items, bodies, recs)]
+        with open(cell / "requests.jsonl", "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in logged)
         summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
-                   **sessions.run_cell(args.url, model, dataclasses.replace(spec, thinking=thinking), corpus, dispatch,
-                                       cell, f"{tag}-{cell.name}", getattr(args, "cache_tokens", None))}
-        (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
-        return summary
-    if dispatch.startswith("poisson:"):
-        rate, cap = specs.poisson(dispatch)
-        count = openloop.requests(spec, corpus, rate)
-    else:
-        n = specs.concurrency(dispatch)
-        count = specs.requests(spec, corpus, n)
-    items = corpora.items(corpus, context, count, f"{tag}-{cell.name}", spec.split)
-    bodies = [body(spec, model, it, thinking) for it in items]
-    bench.flush(args.url, args.engine)
-    before = efficiency.spec_counters(args.url)
-    if dispatch.startswith("poisson:"):  # the schedule is seeded by the spec and the cell, not the run's tag
-        recs = openloop.send(args.url, args.api_key, bodies, openloop.schedule(rate, count, f"{spec.seed}:{cell.name}"), cap)
-    else:
-        recs = closed_loop(args.url, args.api_key, bodies, n)
-    after = efficiency.spec_counters(args.url)
-    logged = [{"item": it["id"], "prompt_sha256": prompt_sha256(it, b),
-               "request": {k: v for k, v in b.items() if k not in ("messages", "tools")},
-               **({"grade": it["grade"]} if "grade" in it else {}), **r} for it, b, r in zip(items, bodies, recs)]
-    with open(cell / "requests.jsonl", "w") as f:
-        f.writelines(json.dumps(r) + "\n" for r in logged)
-    summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
-               **(openloop.summarize(recs, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(recs, n)),
-               "spec": efficiency.spec_delta(before, after)}
-    if getattr(args, "reference", None):
-        summary = reference.apply(summary, logged, Path(args.reference))
+                   **(openloop.summarize(recs, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(recs, n)),
+                   "spec": speculation.cell(args.engine, before, after, recs)}
+        if getattr(args, "reference", None):
+            summary = reference.apply(summary, logged, Path(args.reference))
+    if spec.measure:
+        summary.update(sampler.summary(summary.get("output_tokens")))
     (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
     return summary
+
+
+def extra(args) -> dict | None:
+    """--extra's fields, with --logprobs K's request fields (they change what the engine sends, so the spec hash)."""
+    out = json.loads(args.extra) if args.extra else {}
+    if args.logprobs:
+        out.update(logprobs=True, top_logprobs=args.logprobs)
+    return out or None
 
 
 def served_model(url: str, key: str | None) -> str:
@@ -199,8 +218,8 @@ def run(args) -> int:
                        max_tokens=args.max_tokens,
                        requests_per_stream=args.requests_per_stream, min_requests=args.min_requests,
                        requests=counts(args.requests) if args.requests else None,
-                       extra=json.loads(args.extra) if args.extra else None, duration=args.duration,
-                       tool_time=True if args.tool_time else None, split=args.split)
+                       extra=extra(args), duration=args.duration, tool_time=True if args.tool_time else None,
+                       split=args.split, measure=args.measure)
     plan = cells(spec)
     if args.reference and json.loads((Path(args.reference) / "run.json").read_text())["spec_hash"] != spec.digest():
         raise SystemExit(f"infer-bench: the reference {args.reference} is another spec, not {spec.digest()}")
@@ -219,6 +238,7 @@ def run(args) -> int:
         out.mkdir(parents=True, exist_ok=True)
         tag = time.strftime("%Y%m%d%H%M%S")
         path.write_text(json.dumps({**meta, "tag": tag, "server": info, **({"generation_config": card} if card else {}),
+                                    "contract": check.cheap(args.url, args.engine, model, args.api_key),
                                     "evals_commit": suite.git("rev-parse", "HEAD") or suite.installed_commit(),
                                     "evals_tree": suite.evals_tree()}, indent=1) + "\n")
     client.stream(args.url, {"model": model, "messages": [{"role": "user", "content": WARMUP}], "max_tokens": 16},
@@ -378,6 +398,41 @@ def record_cmd(args) -> int:
     return 0
 
 
+def check_cmd(args) -> int:
+    from evals import checks
+    try:
+        result = check.run(args.url, args.engine, args.model, args.api_key)
+    except checks.CannotRun as exc:
+        print(f"infer-bench check could not run: {exc}", file=sys.stderr)
+        return 2
+    print(f"{args.url}: {result['model']} as {args.engine}")
+    print(check.table(result))
+    if args.out:
+        Path(args.out).write_text(json.dumps({"url": args.url, **result}, indent=1) + "\n")
+    return 1 if any(f["status"] == "fail" for f in result["features"]) else 0
+
+
+def l0_cmd(args) -> int:
+    from evals.infer_bench import l0
+    try:
+        if args.runs:
+            pairs = l0.from_runs(Path(args.runs[0]), Path(args.runs[1]))
+        elif args.url and args.cand_url:
+            models = (args.model or served_model(args.url, args.api_key),
+                      args.cand_model or served_model(args.cand_url, args.api_key))
+            pairs = l0.live(args.url, args.cand_url, args.top_logprobs, args.max_tokens, models, args.api_key)
+        else:
+            raise SystemExit("infer-bench l0: give --url BASE --cand-url CAND, or --runs BASE_RUN CAND_RUN")
+    except l0.NotExposed as exc:
+        print(f"L0 not exposed: {exc}")
+        return 2
+    result = l0.compare(pairs)
+    print(l0.table(result))
+    if args.json:
+        Path(args.json).write_text(json.dumps(result, indent=1) + "\n")
+    return 0
+
+
 def list_(args) -> int:
     from evals.infer_bench import grade, graded
     print("presets:")
@@ -434,6 +489,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--tool-time", action="store_true", help="sessions cells: wait each turn's recorded tool time")
     r.add_argument("--split", choices=("public", "hidden"), help="hidden: the keyed held-out share (needs the key)")
     r.add_argument("--extra", help="JSON object sent with every request, e.g. an engine's own fields")
+    r.add_argument("--logprobs", type=int, metavar="K", help="log every token's top K logprobs (for infer-bench l0 --runs)")
+    r.add_argument("--measure", type=csv, help="power,memory: sampled through each cell (nvidia-smi, tegrastats, powermetrics)")
+    r.add_argument("--engine-pid", type=int, help="with --measure memory: also the engine process's resident memory")
     r.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json (flush, self-description)")
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
     r.add_argument("--model", help="served model name (default: the first of /v1/models)")
@@ -473,6 +531,24 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("action", choices=("proxy", "convert"))
     rc.add_argument("rest", nargs=argparse.REMAINDER)
     rc.set_defaults(fn=record_cmd)
+    k = sub.add_parser("check", help="the engine contract against a live server: feature, result, fallback")
+    k.add_argument("--url", required=True)
+    k.add_argument("--engine", default="openai", choices=list(bench.SUITE["engines"]))
+    k.add_argument("--model")
+    k.add_argument("--api-key")
+    k.add_argument("--out", help="also write the result here as JSON")
+    k.set_defaults(fn=check_cmd)
+    z = sub.add_parser("l0", help="L0: KL and argmax agreement from top_logprobs, two servers or two runs")
+    z.add_argument("--url", help="the base server")
+    z.add_argument("--cand-url", help="the candidate server")
+    z.add_argument("--runs", nargs=2, metavar=("BASE_RUN", "CAND_RUN"), help="two runs recorded with --logprobs K")
+    z.add_argument("--top-logprobs", type=int, default=5)
+    z.add_argument("--max-tokens", type=int, default=128)
+    z.add_argument("--model")
+    z.add_argument("--cand-model")
+    z.add_argument("--api-key")
+    z.add_argument("--json", help="also write the result here")
+    z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
     args = ap.parse_args(argv)
     return args.fn(args)

@@ -129,8 +129,9 @@ def cache_report(records: list[dict]) -> dict:
 
 
 def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path, seed: str,
-             cache_tokens: int | None = None) -> dict:
-    from evals import agent_replay, efficiency
+             cache_tokens: int | None = None, engine: str = "hibana") -> dict:
+    from evals import agent_replay
+    from evals.infer_bench import speculation
     s, n = parse(dispatch)
     from evals.infer_bench import hidden
     tasks = hidden.select([{**t, "id": t["task_id"]} for t in agent_replay.load_tasks(replay_dir(corpus))], spec.split,
@@ -147,10 +148,10 @@ def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path,
         sized = {"factor": factor, "cache_tokens": cache_tokens, "mean_open_context": mean_open}
     a = types.SimpleNamespace(url=url, model=model, label=cell.name, tool_mode="recorded" if spec.tool_time else "none",
                               thinking=spec.thinking, tool_choice="none")
-    before = efficiency.spec_counters(url)
+    before = speculation.snapshot(url, engine)
     with open(cell / "turns.jsonl", "w") as log:
         level = agent_replay.steady_level(a, tasks, s, n, log, random.Random(seed), spec.duration or DEFAULT_DURATION)
-    after = efficiency.spec_counters(url)
+    after = speculation.snapshot(url, engine)
     records = [json.loads(x) for x in (cell / "turns.jsonl").read_text().splitlines()]
     turns = [t for t in records if t.get("kind") == "agent_turn" and "error" not in t and t.get("first")]
     ttft = [t["first"] - t["t0"] for t in turns]
@@ -168,7 +169,8 @@ def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path,
             "open_context_p50": level["open_ctx_p50"], "tasks_finished": level["tasks"], **cache_report(records),
             "flagged": {"failed_turns": level["failed_turns"]} if level["failed_turns"] else {},
             "invalid": [f"{level['failed_turns']} turns failed"] if level["failed_turns"] else None,
-            "spec": efficiency.spec_delta(before, after)}
+            # server-wide counters only: agent_replay keeps no reply fields, so SGLang and llama.cpp are "not exposed"
+            "spec": speculation.cell(engine, before, after)}
 
 
 # ---------------------------------------------------------------- record
