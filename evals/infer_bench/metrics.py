@@ -68,8 +68,23 @@ def flags(rec: dict) -> list[str]:
     return out
 
 
-def summarize(recs: list[dict], n: int) -> dict:
-    flagged = {i: f for i, r in enumerate(recs) if (f := flags(r))}
+def guard(recs: list[dict], more: dict[int, list[str]] | None = None) -> tuple[dict[int, list[str]], list[str]]:
+    """The degeneration guard over a cell: each request's flags (with `more`, flags from elsewhere by position, the
+    reference checks) and the reasons it makes the cell invalid."""
+    flagged = {i: f for i, r in enumerate(recs) if (f := flags(r) + (more or {}).get(i, []))}
+    failed = sum(1 for f in flagged.values() if "error" in f)
+    reasons = [f"{failed} requests failed"] if failed else []
+    if len(flagged) > INVALID_SHARE * len(recs):
+        reasons.append(f"{len(flagged)} of {len(recs)} replies flagged")
+    return flagged, reasons
+
+
+def flag_counts(flagged: dict[int, list[str]]) -> dict[str, int]:
+    return {f: sum(1 for v in flagged.values() if f in v) for f in sorted({x for v in flagged.values() for x in v})}
+
+
+def summarize(recs: list[dict], n: int, more: dict[int, list[str]] | None = None) -> dict:
+    flagged, reasons = guard(recs, more)
     good = [r for r in recs if not r.get("error") and r.get("chunks")]
     w = window(recs)
     in_window = sum(k for r in good for t, k in chunk_tokens(r) if w and w[0] <= t <= w[1])
@@ -78,9 +93,6 @@ def summarize(recs: list[dict], n: int) -> dict:
     ttft = [r["chunks"][0][0] - r["sent"] for r in good]
     prompt = sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in good)
     cached = sum(((r.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for r in good)
-    reasons = [f"{sum(1 for f in flagged.values() if 'error' in f)} requests failed"] if any("error" in f for f in flagged.values()) else []
-    if len(flagged) > INVALID_SHARE * len(recs):
-        reasons.append(f"{len(flagged)} of {len(recs)} replies flagged")
     if not w:
         reasons.append("no steady-state window (too few requests for the streams)")
     return {
@@ -94,6 +106,6 @@ def summarize(recs: list[dict], n: int) -> dict:
         "output_tokens": sum(tokens(r) for r in good),
         "prompt_tokens": prompt, "cached_share": round(cached / prompt, 4) if prompt else None,
         "finish": {f: sum(1 for r in good if str(r.get("finish")) == f) for f in sorted({str(r.get("finish")) for r in good})},
-        "flagged": {f: sum(1 for v in flagged.values() if f in v) for f in sorted({x for v in flagged.values() for x in v})},
+        "flagged": flag_counts(flagged),
         "invalid": reasons or None,
     }

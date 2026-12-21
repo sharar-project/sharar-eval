@@ -43,8 +43,10 @@ def test_sampling_and_dispatch_are_parsed_and_part_of_the_hash():
     b = spec.build("smoke", sampling="1.0,0.95,20")
     assert spec.sampling("1.0,0.95,20") == {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
     assert a.digest() != b.digest()
-    assert spec.build("cache").dispatch == ("sessions:8/8", "sessions:32/8", "sessions:64/8")
-    for bad in ("poisson:2", "sessions:2/4", "closed:0"):
+    assert spec.build("cache").dispatch == ("sessions:0.5x/8", "sessions:1x/8", "sessions:2x/8", "sessions:4x/8")
+    assert spec.poisson("poisson:2") == (2.0, spec.POISSON_MAX) and spec.poisson("poisson:0.5/8") == (0.5, 8)
+    assert a.digest() != spec.build("smoke", dispatch=("poisson:2",)).digest()
+    for bad in ("poisson:0", "poisson:2/0", "poisson:x", "sessions:2/4", "sessions:0x/4", "closed:0"):
         with pytest.raises(SystemExit):
             spec.build("smoke", dispatch=(bad,))
 
@@ -93,15 +95,19 @@ def test_run_logs_every_request_reads_tau_and_resumes(server, tmp_path, capsys):
         run.main([*args, "--sampling", "1.0,0.95,20"])
 
 
-def write_run(root, spec_hash, cells):
+def write_run(root, spec_hash, cells, run_spec=None):
     """A run directory as `infer-bench run` writes it: run.json, and per cell cell.json and requests.jsonl."""
     (root / "cells").mkdir(parents=True)
-    (root / "run.json").write_text(json.dumps({"spec_hash": spec_hash, "engine": "mock", "model": "m"}))
+    (root / "run.json").write_text(json.dumps({"spec_hash": spec_hash, "engine": "mock", "model": "m",
+                                               "spec": run_spec or {"sampling": "greedy"}}))
     for name, (steady, recs) in cells.items():
         cell = root / "cells" / name
         cell.mkdir()
-        (cell / "cell.json").write_text(json.dumps({"cell": name, "steady_tps": steady, "per_request_tps_p50": steady,
-                                                    "spec": None, "invalid": None}))
+        corpus, context, d = name.rsplit("-", 2)
+        dispatch = d.replace("closed", "closed:")
+        (cell / "cell.json").write_text(json.dumps({"cell": name, "corpus": corpus, "context": context, "dispatch": dispatch,
+                                                    "concurrency": 1, "requests": len(recs), "steady_tps": steady,
+                                                    "per_request_tps_p50": steady, "spec": None, "invalid": None}))
         (cell / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
 
 
@@ -155,6 +161,13 @@ def test_record_convert_then_replay_as_sessions(server, tmp_path):
     cell = json.loads((out / "cells/recorded-replay-replay-sessions2x1/cell.json").read_text())
     assert cell["sessions"] == 2 and cell["requests"] > 0 and cell["invalid"] is None
     assert cell["spec"]["accept_length"] == pytest.approx(4.0)
+    assert cell["by_turn"] and cell["recomputed_tokens"] is not None  # the mock reports cached tokens
+
+    sized = tmp_path / "sized"
+    assert run.main(["run", "--url", server, "--corpus", f"recorded:{replay}", "--dispatch", "sessions:1x/1",
+                     "--cache-tokens", "200", "--duration", "1", "--engine", "hibana", "--out", str(sized)]) == 0
+    cell = json.loads((sized / "cells/recorded-replay-replay-sessions1xx1/cell.json").read_text())
+    assert cell["sized"]["cache_tokens"] == 200 and cell["sessions"] == max(1, round(200 / cell["sized"]["mean_open_context"]))
 
 
 def test_every_grade_kind_scores_the_reply_and_drops_the_thinking():
@@ -488,3 +501,124 @@ def test_rsi_objective_is_the_weighted_geomean_only_when_every_gate_holds(tmp_pa
     assert run.main(["rsi", str(cand), "--gate", str(tmp_path / "gate.json")]) == 0
     written = json.loads((cand / "rsi.json").read_text())
     assert written["valid"] and written["gate"]["badge"] == "@L2" and written["split"] == "hidden"
+
+
+def test_poisson_schedule_is_seeded_and_the_cap_bounds_what_is_in_flight(server):
+    from evals.infer_bench import openloop
+    a = openloop.schedule(4.0, 400, "0:chat-short-poisson4")
+    assert a == openloop.schedule(4.0, 400, "0:chat-short-poisson4")  # two runs of a spec send the same schedule
+    assert a != openloop.schedule(4.0, 400, "1:chat-short-poisson4")
+    assert a[0] == 0 and a == sorted(a) and (a[-1] / 399) == pytest.approx(0.25, rel=0.15)  # mean gap 1 / rate
+    # six arrivals at once, at most two in flight: the rest wait for a slot, and their latency counts the wait
+    body = {"model": "mock-model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 60, "ignore_eos": True}
+    recs = openloop.send(server, None, [body] * 6, [0.0] * 6, 2)
+    assert openloop.peak(recs) == 2 and all(r["scheduled"] == 0.0 for r in recs)
+    s = openloop.summarize(recs, 4.0, 2)
+    assert s["concurrency"] == 2 and s["late"] >= 3 and s["e2e_p99_s"] > s["e2e_p50_s"] > 0
+    assert openloop.peak([{"sent": 0, "done": 1}, {"sent": 1, "done": 2}]) == 1  # a slot freed at t is reused at t
+
+
+def test_run_dispatches_poisson_cells(server, tmp_path):
+    out = tmp_path / "run"
+    assert run.main(["run", "--url", server, "--corpus", "chat", "--dispatch", "poisson:40/3", "--requests", "10",
+                     "--engine", "hibana", "--out", str(out)]) == 0
+    cell = json.loads((out / "cells/chat-short-poisson40x3/cell.json").read_text())
+    assert cell["requests"] == 10 and cell["rate"] == 40.0 and 1 <= cell["concurrency"] <= 3
+    assert cell["achieved_rate"] > 0 and cell["ttft_p99_s"] is not None and cell["invalid"] is None
+    logged = [json.loads(x) for x in (out / "cells/chat-short-poisson40x3/requests.jsonl").read_text().splitlines()]
+    from evals.infer_bench import openloop
+    assert [r["scheduled"] for r in logged] == openloop.schedule(40.0, 10, "0:chat-short-poisson40x3")
+    again = ["run", "--url", server, "--corpus", "chat", "--dispatch", "poisson:40/3", "--requests", "10",
+             "--engine", "hibana", "--reference", str(out), "--out", str(tmp_path / "again")]
+    assert run.main(again) == 0  # the same replies as the reference: nothing flagged
+    cell = json.loads((tmp_path / "again/cells/chat-short-poisson40x3/cell.json").read_text())
+    assert cell["reference"] == str(out) and cell["flagged"] == {} and cell["invalid"] is None
+    with pytest.raises(SystemExit, match="another spec"):
+        run.main([*again[:-1], str(tmp_path / "third"), "--sampling", "1.0,0.95,20"])
+
+
+def test_model_card_sampling_comes_from_the_config_and_names_the_spec(server, tmp_path):
+    from evals.infer_bench import modelcard
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d, t in ((a, 0.6), (b, 1.0)):
+        d.mkdir()
+        (d / "generation_config.json").write_text(json.dumps({"temperature": t, "top_p": 0.95, "top_k": 20, "eos_token_id": 1}))
+    ca, cb = modelcard.resolve(str(a), None), modelcard.resolve(None, {"model_path": str(b)})  # engine-reported path
+    assert spec.sampling(ca["sampling"]) == {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+    assert spec.build("smoke", sampling=ca["sampling"]).digest() != spec.build("smoke", sampling=cb["sampling"]).digest()
+    assert modelcard.values({"do_sample": False, "temperature": 0.7}) == {"temperature": 0.0}
+    with pytest.raises(SystemExit, match="generation-config"):
+        modelcard.resolve(None, {"engine": "vllm"})
+    with pytest.raises(SystemExit):
+        spec.build("smoke", sampling="model-card")  # unresolved: run resolves it first
+    out = tmp_path / "run"
+    assert run.main(["run", "--url", server, "--corpus", "chat", "--sampling", "model-card", "--generation-config",
+                     str(a / "generation_config.json"), "--engine", "hibana", "--out", str(out)]) == 0
+    meta = json.loads((out / "run.json").read_text())
+    assert meta["spec"]["sampling"] == ca["sampling"] and meta["generation_config"]["sha256"] == ca["sha256"]
+    first = json.loads((out / "cells/chat-short-closed1/requests.jsonl").read_text().splitlines()[0])["request"]
+    assert first["temperature"] == 0.6 and first["top_k"] == 20 and "seed" in first
+
+
+def test_reference_flags_early_and_long_replies_and_high_tau(tmp_path, capsys):
+    from evals.infer_bench import reference
+
+    def recs(lengths):
+        return [{"index": i, "stream": 0, "item": f"chat:{i}", "sent": i, "done": i + 1, "chunks": [[i + 0.5, 1]],
+                 "usage": {"completion_tokens": n}, "text": "fine", "error": None} for i, n in enumerate(lengths)]
+    base = [100, 100, 10, 100, 30, 100, 100, 100, 100, 100]
+    cand = [20, 401, 2, 100, 100, 100, 100, 100, 100, 100]  # early, long; 10 -> 2 and 30 -> 100 are too small to judge
+    assert reference.request_flags(recs(cand), recs(base)) == {0: ["early"], 1: ["long"]}
+    write_run(tmp_path / "base", "h", {"chat-short-closed1": (100.0, recs(base))})
+    write_run(tmp_path / "cand", "h", {"chat-short-closed1": (100.0, recs(cand))})
+    for d, tau in (("base", 3.0), ("cand", 5.0)):
+        p = tmp_path / d / "cells/chat-short-closed1/cell.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()), "spec": {"accept_length": tau}}))
+    cell = json.loads((tmp_path / "cand/cells/chat-short-closed1/cell.json").read_text())
+    got = reference.apply(cell, reference.log(tmp_path / "cand/cells/chat-short-closed1"), tmp_path / "base")
+    assert got["flagged"] == {"early": 1, "long": 1}
+    assert any("2 of 10 replies flagged" in r for r in got["invalid"]) and any(r.startswith("tau 5.00") for r in got["invalid"])
+    assert run.main(["report", str(tmp_path / "cand"), "--reference", str(tmp_path / "base")]) == 0
+    assert "INVALID" in capsys.readouterr().out
+    write_run(tmp_path / "other", "x", {})
+    with pytest.raises(SystemExit, match="another spec"):
+        run.main(["report", str(tmp_path / "cand"), "--reference", str(tmp_path / "other")])
+
+
+def test_sessions_are_sized_against_the_cache_and_report_recompute_per_turn():
+    from evals.infer_bench import sessions
+    assert sessions.parse("sessions:2x/8") == (2.0, 8) and sessions.parse("sessions:32/8") == (32, 8)
+    tasks = [{"rows": [{"recorded_prompt_tokens": 900, "target_output_tokens": 100},
+                       {"recorded_prompt_tokens": 2900, "target_output_tokens": 100}]},  # mean open 2,000
+             {"rows": [{"recorded_prompt_tokens": 3900, "target_output_tokens": 100}]}]  # 4,000; over tasks 3,000
+    assert sessions.size(2.0, 300_000, tasks, 8) == (200, 3000.0)
+    assert sessions.size(0.01, 300_000, tasks, 8) == (8, 3000.0)  # never fewer than N
+    assert sessions.capacity({"engine": "hibana", "kv_pages": 500_000}) == 500_000
+    assert sessions.capacity({"max_total_num_tokens": 123}) == 123 and sessions.capacity(None) is None
+    # conversation 0: primed at 1,000 tokens, then turns 3 and 4; conversation 1 starts at turn 0
+    recs = [{"kind": "agent_prime", "conv": 0, "turn": 2, "t0": 0.0, "prompt_tokens": 1000, "cached_tokens": 0},
+            {"kind": "agent_turn", "copy": 0, "turn": 3, "t0": 1.0, "first": 1.5, "prompt_tokens": 1600, "cached_tokens": 1000},
+            {"kind": "agent_turn", "copy": 1, "turn": 0, "t0": 2.0, "first": 2.1, "prompt_tokens": 500, "cached_tokens": 0},
+            {"kind": "agent_turn", "copy": 0, "turn": 4, "t0": 3.0, "first": 3.4, "prompt_tokens": 2000, "cached_tokens": 600}]
+    r = sessions.cache_report(recs)
+    # reusable: 1,000 (fully cached) + 0 (a first turn) + 1,600 (600 cached: 1,000 recomputed)
+    assert (r["reusable_tokens"], r["recomputed_tokens"], r["recomputed_share"]) == (2600, 1000, round(1000 / 2600, 4))
+    assert list(r["by_turn"]) == ["0", "1-3", "4-7"] and r["by_turn"]["4-7"]["ttft_p50_s"] == pytest.approx(0.4)
+    assert sessions.cache_report([{**x, "cached_tokens": None} for x in recs])["recomputed_tokens"] is None
+
+
+def test_pressure_pairs_loaded_cells_with_closed1_item_by_item(tmp_path, capsys):
+    from evals.infer_bench import pressure
+    write_run(tmp_path / "p", "h", {"gsm8k-short-closed1": (10.0, numbers(["7"] * 60)),
+                                    "gsm8k-short-closed64": (300.0, numbers(["7"] * 40 + ["8"] * 20)),
+                                    "humaneval-short-closed64": (300.0, [])})  # no closed:1 cell: not paired
+    r = pressure.pressure(tmp_path / "p")
+    assert [(p["unloaded"], p["loaded"]) for p in r["pairs"]] == [("gsm8k-short-closed1", "gsm8k-short-closed64")]
+    assert r["pairs"][0]["quality"]["losses"] == 20 and r["verdict"] == "worse under load"
+    write_run(tmp_path / "loaded", "h2", {"gsm8k-short-closed64": (300.0, numbers(["7"] * 59 + ["8"]))})
+    assert pressure.pressure(tmp_path / "p", tmp_path / "loaded")["verdict"] == "not worse under load"
+    write_run(tmp_path / "sampled", "h3", {"gsm8k-short-closed64": (300.0, numbers(["7"] * 60))}, {"sampling": "1.0,0.95,20"})
+    with pytest.raises(SystemExit, match="sampling"):
+        pressure.pressure(tmp_path / "p", tmp_path / "sampled")
+    assert run.main(["pressure", str(tmp_path / "p")]) == 0
+    assert "verdict: worse under load" in capsys.readouterr().out
