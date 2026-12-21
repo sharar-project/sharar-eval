@@ -45,18 +45,9 @@ def longproc_contexts(wanted: tuple[str, ...]) -> list[str]:
     return [c for c in wanted if c in LONGPROC_LEVELS] or list(LONGPROC_LEVELS)
 
 
-def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
-    rows = mrcr_rows(context_tokens(context)) if corpus == "mrcr" else longproc_rows(context)
-    if not rows:
-        raise SystemExit(f"infer-bench: no {corpus} items at {context}")
-    return [tagged(rows[k % len(rows)], f"[request {tag}-{k}]") for k in range(n)]
-
-
-def tagged(row: dict, tag: str) -> dict:
-    if "messages" in row:
-        first, *rest = row["messages"]
-        return {**row, "messages": [{**first, "content": f"{tag} {first['content']}"}, *rest]}
-    return {**row, "content": f"{tag} {row['content']}"}
+def pool(corpus: str, context: str) -> list[dict]:
+    """The untagged items of mrcr or longproc at a context (corpora.items tags them and applies the split)."""
+    return mrcr_rows(context_tokens(context)) if corpus == "mrcr" else longproc_rows(context)
 
 
 def context_tokens(context: str) -> int:

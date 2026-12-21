@@ -9,6 +9,11 @@
     sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict and its power
     sharar-eval infer-bench run --url URL --corpus math500,mmlupro,toolcall --requests 200 --out runs/ib/hard
     sharar-eval infer-bench run --url URL --corpus mrcr,longproc --context 32k,128k,out2k --out runs/ib/long
+    sharar-eval infer-bench run --url URL --preset standard --out runs/ib/std     # the headline cells
+    sharar-eval infer-bench scorecard runs/ib/std --gate runs/ib/gate.json        # each cell with its accuracy badge
+    sharar-eval infer-bench run --url URL --preset rsi --out runs/ib/rsi          # the headline cells, hidden split
+    sharar-eval infer-bench rsi runs/ib/rsi --gate runs/ib/gate.json [--baseline runs/ib/rsi-main]
+    sharar-eval infer-bench record convert REC [REC ...] --out REPLAY             # OpenAI or Anthropic traffic
     sharar-eval infer-bench list                                                  # presets with their power, corpora
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -19,6 +24,10 @@ cache is flushed where the engine registry (evals/workloads/bench_v1.json) gives
 with its own tag either way. Speculation counters (Hibana's /get_server_info spec_stats) are read before and after
 each cell: accept_length is the mean tokens a request emits per verify round over the cell (tau). Thinking is each
 corpus's own (on for math500, off for the rest) unless --thinking sets it for all; cell.json records the cell's.
+
+`--split hidden` sends only the keyed held-out share of every corpus and needs the key; `public` (the default) leaves
+that share out (evals/infer_bench/hidden.py). `scorecard` and `rsi` read the headline cells
+(evals/infer_bench/scorecard.py).
 """
 from __future__ import annotations
 
@@ -50,6 +59,12 @@ def counts(text: str) -> dict:
 
 
 def cells(spec: specs.Spec) -> list[tuple[str, str, str]]:
+    if spec.cells:
+        out = [tuple(c.split()) for c in spec.cells]
+        for corpus, context, _ in out:
+            if not sessions.is_session_corpus(corpus) and context not in corpora.contexts(corpus, (context,)):
+                raise SystemExit(f"infer-bench: corpus {corpus!r} has no context {context!r}")
+        return out
     out = []
     for corpus in spec.corpus:
         if sessions.is_session_corpus(corpus):
@@ -112,6 +127,7 @@ def closed_loop(url: str, key: str | None, bodies: list[dict], n: int) -> list[d
 
 
 def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context: str, dispatch: str, cell: Path) -> dict:
+    spec = specs.for_corpus(spec, corpus)
     thinking = corpora.thinking(corpus, spec.thinking)
     if dispatch.startswith("sessions:"):
         bench.flush(args.url, args.engine)
@@ -122,7 +138,7 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
         return summary
     n = specs.concurrency(dispatch)
     count = specs.requests(spec, corpus, n)
-    items = corpora.items(corpus, context, count, f"{tag}-{cell.name}")
+    items = corpora.items(corpus, context, count, f"{tag}-{cell.name}", spec.split)
     bodies = [body(spec, model, it, thinking) for it in items]
     bench.flush(args.url, args.engine)
     before = efficiency.spec_counters(args.url)
@@ -151,7 +167,7 @@ def run(args) -> int:
                        requests_per_stream=args.requests_per_stream, min_requests=args.min_requests,
                        requests=counts(args.requests) if args.requests else None,
                        extra=json.loads(args.extra) if args.extra else None, duration=args.duration,
-                       tool_time=True if args.tool_time else None)
+                       tool_time=True if args.tool_time else None, split=args.split)
     if args.engine not in bench.SUITE["engines"]:
         raise SystemExit(f"infer-bench: unknown engine {args.engine!r} (known: {', '.join(bench.SUITE['engines'])})")
     plan = cells(spec)
@@ -175,6 +191,8 @@ def run(args) -> int:
     client.stream(args.url, {"model": model, "messages": [{"role": "user", "content": WARMUP}], "max_tokens": 16},
                   time.monotonic(), args.api_key)
     print(f"infer-bench {spec.digest()}: {len(plan)} cells into {out}", flush=True)
+    if spec.split == "public" and not spec.split_key:
+        print("infer-bench: no hidden key set, so the public split sends every item", flush=True)
     for corpus, context, dispatch in plan:
         cell = out / "cells" / cell_name(corpus, context, dispatch)
         if (cell / "cell.json").exists():
@@ -253,6 +271,25 @@ def compare_cmd(args) -> int:
     return 0
 
 
+def scorecard_cmd(args) -> int:
+    from evals.infer_bench import scorecard
+    gate, _ = scorecard.load_gate(args.gate)
+    card = scorecard.scorecard(Path(args.run), gate)
+    if args.json:
+        Path(args.json).write_text(json.dumps(card, indent=1) + "\n")
+    print(scorecard.render(card))
+    return 0
+
+
+def rsi_cmd(args) -> int:
+    from evals.infer_bench import scorecard
+    gate, gate_path = scorecard.load_gate(args.gate)
+    r = scorecard.rsi(Path(args.run), gate, gate_path, Path(args.baseline) if args.baseline else None)
+    Path(args.out or Path(args.run) / "rsi.json").write_text(json.dumps(r, indent=1) + "\n")
+    print(json.dumps(r, indent=1))
+    return 0
+
+
 def record_cmd(args) -> int:
     if args.action == "proxy":
         from evals import agent_traffic
@@ -315,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--requests", help="requests per cell: N for every corpus, or corpus=N,... (graded runs: one per item)")
     r.add_argument("--duration", type=int, help="sessions cells: seconds of turns (default 300)")
     r.add_argument("--tool-time", action="store_true", help="sessions cells: wait each turn's recorded tool time")
+    r.add_argument("--split", choices=("public", "hidden"), help="hidden: the keyed held-out share (needs the key)")
     r.add_argument("--extra", help="JSON object sent with every request, e.g. an engine's own fields")
     r.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json (flush, self-description)")
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
@@ -334,6 +372,17 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("cand")
     c.add_argument("--json", help="also write the comparison here")
     c.set_defaults(fn=compare_cmd)
+    sc = sub.add_parser("scorecard", help="the headline cells of a run, each with its accuracy badge")
+    sc.add_argument("run")
+    sc.add_argument("--gate", help="a gate result (JSON, or a directory holding gate.json) for the run's configuration")
+    sc.add_argument("--json", help="also write the scorecard here")
+    sc.set_defaults(fn=scorecard_cmd)
+    ri = sub.add_parser("rsi", help="one JSON: the headline objective, null unless every cell is valid and L2 passed")
+    ri.add_argument("run")
+    ri.add_argument("--gate", help="a gate result (JSON, or a directory holding gate.json)")
+    ri.add_argument("--baseline", help="a run of the same spec: the objective becomes the geometric mean of ratios to it")
+    ri.add_argument("--out", help="where to write the JSON (default RUN/rsi.json)")
+    ri.set_defaults(fn=rsi_cmd)
     rc = sub.add_parser("record", help="proxy: record an agent's traffic (agent-traffic proxy); convert: recordings -> a replay")
     rc.add_argument("action", choices=("proxy", "convert"))
     rc.add_argument("rest", nargs=argparse.REMAINDER)

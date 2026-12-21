@@ -146,6 +146,8 @@ def test_record_convert_then_replay_as_sessions(server, tmp_path):
     assert sessions.convert([rec], replay) == {"conversations": 2, "turns": 6, "skipped": 0}
     rows = [json.loads(x) for x in next((replay / "traces").iterdir()).read_text().splitlines()]
     assert [len(r["messages"]) for r in rows] == [2, 4, 6] and rows[0]["target_output_tokens"] == 8
+    manifest = json.loads((replay / "manifest-arm64.json").read_text())
+    assert manifest["serving"][0]["upstream"] == server and manifest["serving"][0]["models"] == ["mock-model"]
 
     out = tmp_path / "run"
     assert run.main(["run", "--url", server, "--corpus", f"recorded:{replay}", "--dispatch", "sessions:2/1",
@@ -264,7 +266,7 @@ def test_mrcr_grade_needs_the_code_first_then_scores_the_rest_by_similarity():
 
 
 def test_mrcr_items_are_bucketed_by_tokens_and_sent_as_their_own_conversation():
-    from evals.infer_bench import longctx
+    from evals.infer_bench import corpora, longctx
 
     def row(n_needles, words):
         prompt = [{"role": "user", "content": "w " * (words - 10)}, {"role": "assistant", "content": "w " * 5},
@@ -278,7 +280,7 @@ def test_mrcr_items_are_bucketed_by_tokens_and_sent_as_their_own_conversation():
     # (8192, 16384]: e is in the bin below; the needle counts in turn
     assert [x["id"] for x in got] == ["a", "c", "d", "b"]
     assert got[0]["grade"] == {"kind": "mrcr", "prefix": "ab12", "answer": "ab12 w w w", "group": "2needle"}
-    item = longctx.tagged(got[0], "[request t-0]")
+    item = corpora.tagged(got[0], "[request t-0]")
     b = run.body(spec.build(None, corpus=("mrcr",)), "m", item)
     assert [m["role"] for m in b["messages"]] == ["user", "assistant", "user"]
     assert b["messages"][0]["content"].startswith("[request t-0] w ") and got[0]["messages"][0]["content"].startswith("w ")
@@ -316,3 +318,173 @@ def test_longproc_references_score_full_marks_on_the_pinned_set():
     for r in rows:
         g = r["grade"]
         assert longctx.longproc_score(g["task"], wrap[g["task"]].format(g["reference"]), g["reference"]) == 100.0, r["id"]
+def write_recording(root, exchanges):
+    """A proxy recording: per (path, request, raw response) an index line and the gzipped request and response."""
+    import gzip
+    root.mkdir()
+    (root / "serving.json").write_text(json.dumps({"upstream": "http://up", "models": ["m"]}))
+    lines = []
+    for seq, (path, req, raw) in enumerate(exchanges):
+        (root / f"{seq:06d}.req.json.gz").write_bytes(gzip.compress(json.dumps(req).encode()))
+        (root / f"{seq:06d}.resp.gz").write_bytes(gzip.compress(raw))
+        lines.append(json.dumps({"seq": seq, "t0": 10.0 * seq, "t_end": 10.0 * seq + 2, "path": path, "status": 200}))
+    (root / "index.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def sse(*events):
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+def test_record_convert_reads_anthropic_messages_beside_openai_chat(tmp_path):
+    from evals.infer_bench import sessions
+    system = [{"type": "text", "text": "You are Claude Code.", "cache_control": {"type": "ephemeral"}}]
+    tools = [{"name": "Bash", "description": "run", "input_schema": {"type": "object", "required": ["command"]}},
+             {"type": "web_search_20250305", "name": "web_search"}]
+    task = {"role": "user", "content": [{"type": "text", "text": "fix the parser"}]}
+    call = {"role": "assistant", "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Running."},
+                                             {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}]}
+    result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1",
+                                           "content": [{"type": "text", "text": "a.py"}]}, {"type": "text", "text": "go on"}]}
+    first = {"model": "claude-x", "system": system, "tools": tools, "messages": [task], "stream": True}
+    streamed = sse({"type": "message_start", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 100,
+                                                                   "output_tokens": 1}}},
+                   {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                   {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 42}})
+    second = {**first, "messages": [task, call, result], "stream": False}
+    whole = json.dumps({"type": "message", "content": [{"type": "text", "text": "done"}],
+                        "usage": {"input_tokens": 7, "cache_creation_input_tokens": 3, "output_tokens": 9}}).encode()
+    chat = {"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    chat_raw = b'data: {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 4}}\n\ndata: [DONE]\n\n'
+    rec = tmp_path / "rec"
+    write_recording(rec, [("/v1/messages?beta=true", first, streamed), ("/v1/messages/count_tokens", first, b"{}"),
+                          ("/v1/messages?beta=true", second, whole), ("/v1/chat/completions", chat, chat_raw)])
+    replay = tmp_path / "replay"
+    assert sessions.convert([rec], replay) == {"conversations": 2, "turns": 3, "skipped": 1}
+    manifest = json.loads((replay / "manifest-arm64.json").read_text())
+    assert manifest["formats"] == {"openai": 1, "anthropic": 2} and manifest["serving"][0]["upstream"] == "http://up"
+    assert manifest["models"] == ["claude-x", "m"]
+    task_id = next(t["task_id"] for t in manifest["tasks"] if t["first_model"] == "claude-x")
+    turns = [json.loads(x) for x in (replay / "traces" / f"{task_id}.jsonl").read_text().splitlines()]
+    assert [t["target_output_tokens"] for t in turns] == [42, 9]  # the stream's last message_delta, then usage
+    assert [t["recorded_prompt_tokens"] for t in turns] == [105, 10]  # input plus cache read and written
+    assert turns[0]["tools"] == [{"type": "function", "function": {"name": "Bash", "description": "run",
+                                                                    "parameters": tools[0]["input_schema"]}}]
+    assert turns[1]["messages"] == [
+        {"role": "system", "content": "You are Claude Code."}, {"role": "user", "content": "fix the parser"},
+        {"role": "assistant", "content": "Running.", "tool_calls": [
+            {"id": "tu1", "type": "function", "function": {"name": "Bash", "arguments": '{"command": "ls"}'}}]},
+        {"role": "tool", "tool_call_id": "tu1", "content": "a.py"}, {"role": "user", "content": "go on"}]
+
+
+@pytest.fixture
+def no_key(monkeypatch):
+    for prefix in ("HIBANA_", "SHARAR_"):
+        for name in ("INFER_BENCH_HIDDEN_KEY", "INFER_BENCH_HIDDEN_KEY_FILE"):
+            monkeypatch.delenv(prefix + name, raising=False)
+    return monkeypatch
+
+
+def test_hidden_split_is_keyed_disjoint_and_refused_without_its_key(no_key, tmp_path):
+    from evals.infer_bench import corpora, hidden
+    rows = [{"id": f"item:{i}"} for i in range(500)]
+    assert hidden.select(rows, "public", None) == rows  # no key, no hidden split
+    with pytest.raises(SystemExit, match="needs its key"):
+        hidden.select(rows, "hidden", None)
+    with pytest.raises(SystemExit, match="needs its key"):
+        spec.build("rsi")
+    public = spec.build("smoke")
+
+    no_key.setenv("HIBANA_INFER_BENCH_HIDDEN_KEY", "release-1")
+    pub, hid = ({r["id"] for r in hidden.select(rows, s, hidden.key())} for s in ("public", "hidden"))
+    assert not pub & hid and len(pub | hid) == 500 and 70 < len(hid) < 130  # SHARE of 500 is 100
+    assert hid == {r["id"] for r in hidden.select(rows, "hidden", b"release-1")}  # the key alone decides
+    assert hid != {r["id"] for r in hidden.select(rows, "hidden", b"release-2")}  # a new key rotates it
+    # every corpus goes through the split: the public requests never draw a hidden item
+    pub_code = {it["id"] for it in corpora.items("code", "short", 40, "t")}
+    hid_code = {it["id"] for it in corpora.items("code", "short", 40, "t", "hidden")}
+    assert pub_code and hid_code and not pub_code & hid_code and len(pub_code | hid_code) == 8
+    keyed = spec.build("smoke")
+    assert keyed.split_key == hidden.fingerprint(b"release-1") and "release-1" not in json.dumps(keyed.as_dict())
+    assert len({public.digest(), keyed.digest(), spec.build("smoke", split="hidden").digest()}) == 3
+    assert spec.build("rsi").split == "hidden" and spec.build("rsi").cells == spec.build("standard").cells
+    no_key.delenv("HIBANA_INFER_BENCH_HIDDEN_KEY")
+    (tmp_path / "key").write_text("release-1\n")
+    no_key.setenv("SHARAR_INFER_BENCH_HIDDEN_KEY_FILE", str(tmp_path / "key"))
+    assert spec.build("smoke").split_key == keyed.split_key  # a key file is the same key
+
+
+def test_standard_preset_runs_exactly_the_headline_cells(no_key):
+    from evals.infer_bench import corpora, scorecard
+    std = spec.build("standard")
+    assert [tuple(c.split()) for c in std.cells] == [(c["corpus"], c["context"], c["dispatch"]) for c in scorecard.headline()]
+    assert 8 <= len(std.cells) <= 10 and spec.for_corpus(std, "math500").thinking == "on"
+    assert spec.for_corpus(std, "code").thinking is None and corpora.thinking("code", None) == "off"
+    explicit = spec.build(None, corpus=("code",), cells=("code short closed:1", "agent replay sessions:8/4"))
+    assert run.cells(explicit) == [("code", "short", "closed:1"), ("agent", "replay", "sessions:8/4")]
+    with pytest.raises(SystemExit):
+        run.cells(spec.build(None, corpus=("ruler",), cells=("ruler short closed:1",)))
+
+
+def headline_run(root, split="hidden", steady=None, invalid=(), missing=(), engine_version="v1"):
+    """A run directory holding the headline cells, as `infer-bench run --preset rsi` writes it."""
+    from evals.infer_bench import scorecard
+    (root / "cells").mkdir(parents=True)
+    (root / "run.json").write_text(json.dumps({"spec_hash": f"h-{split}", "engine": "hibana", "model": "m",
+                                               "engine_version": engine_version, "spec": {"split": split}}))
+    for k, c in enumerate(scorecard.headline()):
+        if c["cell"] in missing:
+            continue
+        (root / "cells" / c["cell"]).mkdir()
+        s = (steady or {}).get(c["cell"], 10.0 * (k + 1))
+        (root / "cells" / c["cell"] / "cell.json").write_text(json.dumps({
+            "cell": c["cell"], "steady_tps": s, "per_request_tps_p50": s / 2, "ttft_p50_s": 0.1,
+            "spec": {"accept_length": 3.0}, "invalid": ["2 requests failed"] if c["cell"] in invalid else None}))
+    return root
+
+
+def test_scorecard_badges_each_headline_cell_from_the_gate(tmp_path, capsys):
+    from evals.infer_bench import scorecard
+    names = [c["cell"] for c in scorecard.headline()]
+    r = headline_run(tmp_path / "run", invalid=(names[1],), missing=(names[2],))
+    (tmp_path / "gate").mkdir()
+    (tmp_path / "gate" / "gate.json").write_text(json.dumps({"verdict": "passed", "level": "L2"}))
+    card = scorecard.scorecard(r, scorecard.load_gate(tmp_path / "gate")[0])
+    assert [c["badge"] for c in card["cells"]][:4] == ["@L2", "INVALID", "not run", "@L2"]
+    assert card["cells"][0]["tau"] == 3.0 and card["cells"][0]["per_request_tps_p50"] == 5.0
+    assert {c["badge"] for c in scorecard.scorecard(r)["cells"][3:]} == {"not graded"}
+    assert scorecard.gate_badge({"verdict": "rejected", "level": "L1"}, {})[0] == "INVALID"
+    assert scorecard.gate_badge({"verdict": "passed", "level": "L0"}, {})[0] == "not graded"
+    assert scorecard.gate_badge({"verdict": "passed", "level": "L3", "engine_version": "v2"},
+                                {"engine_version": "v1"})[0] == "not graded"  # a gate for another configuration
+    assert run.main(["scorecard", str(r), "--gate", str(tmp_path / "gate")]) == 0
+    out = capsys.readouterr().out
+    assert out.count("@L2") == len(names) - 2 and "INVALID (2 requests failed)" in out
+
+
+def test_rsi_objective_is_the_weighted_geomean_only_when_every_gate_holds(tmp_path):
+    import math
+
+    from evals.infer_bench import scorecard
+    heads = scorecard.headline()
+    l2, l1 = {"verdict": "passed", "level": "L2"}, {"verdict": "passed", "level": "L1"}
+    cand = headline_run(tmp_path / "cand")
+    r = scorecard.rsi(cand, l2)
+    values, weights = [10.0 * (k + 1) for k in range(len(heads))], [c["weight"] for c in heads]
+    expect = math.exp(sum(w * math.log(v) for v, w in zip(values, weights)) / sum(weights))
+    assert r["valid"] and r["objective_kind"] == "geomean_tps" and r["objective"] == pytest.approx(expect, rel=1e-4)
+    base = headline_run(tmp_path / "base", steady={c["cell"]: 5.0 * (k + 1) for k, c in enumerate(heads)})
+    r = scorecard.rsi(cand, l2, baseline=base)
+    assert r["objective_kind"] == "geomean_ratio" and r["objective"] == pytest.approx(2.0)
+    assert all(c["ratio"] == 2.0 for c in r["cells"])
+
+    assert scorecard.rsi(cand, l1)["objective"] is None and "not L2" in scorecard.rsi(cand, l1)["reasons"][0]
+    assert scorecard.rsi(cand, None)["objective"] is None
+    assert scorecard.rsi(headline_run(tmp_path / "pub", split="public"), l2)["objective"] is None
+    broken = scorecard.rsi(headline_run(tmp_path / "bad", invalid=(heads[4]["cell"],)), l2)
+    assert broken["objective"] is None and broken["reasons"] == [f"{heads[4]['cell']}: 2 requests failed"]
+    assert scorecard.rsi(cand, l2, baseline=headline_run(tmp_path / "pubbase", split="public"))["objective"] is None
+
+    (tmp_path / "gate.json").write_text(json.dumps(l2))
+    assert run.main(["rsi", str(cand), "--gate", str(tmp_path / "gate.json")]) == 0
+    written = json.loads((cand / "rsi.json").read_text())
+    assert written["valid"] and written["gate"]["badge"] == "@L2" and written["split"] == "hidden"

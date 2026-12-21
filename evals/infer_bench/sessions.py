@@ -9,10 +9,12 @@ ends is replaced). Turns are replayed as recorded: each generates its recorded o
 agentperf-local's sampling, so every engine does the same work. With S large enough the open contexts outgrow the
 engine's cache; the cell reports the open context so S can be sized against the cache (the working-set sweep).
 
-Recording: run an agent against `sharar-eval agent-traffic proxy --upstream URL --out REC` (OpenAI chat completions),
-then `infer-bench record convert REC --out REPLAY`. Requests are grouped into conversations by their first two
-messages (system prompt and task); within one, the requests in time order are its turns. Each turn keeps its messages,
-tools, the output length the server reported and the time until the agent's next request (the tool time).
+Recording: run an agent against `sharar-eval agent-traffic proxy --upstream URL --out REC [--engine E]` (OpenAI chat
+completions, or Anthropic Messages as Claude Code sends them, converted by evals/infer_bench/anthropic.py), then
+`infer-bench record convert REC --out REPLAY`. Requests are grouped into conversations by their first two messages
+(system prompt and task); within one, the requests in time order are its turns. Each turn keeps its messages, tools,
+the output length the server reported and the time until the agent's next request (the tool time). The manifest keeps
+what served the recording (the proxy's serving.json) and the models the agent asked for.
 """
 from __future__ import annotations
 
@@ -55,7 +57,11 @@ def parse(dispatch: str) -> tuple[int, int]:
 def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path, seed: str) -> dict:
     from evals import agent_replay, efficiency
     s, n = parse(dispatch)
-    tasks = agent_replay.load_tasks(replay_dir(corpus))
+    from evals.infer_bench import hidden
+    tasks = hidden.select([{**t, "id": t["task_id"]} for t in agent_replay.load_tasks(replay_dir(corpus))], spec.split,
+                          hidden.key())
+    if not tasks:
+        raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
     a = types.SimpleNamespace(url=url, model=model, label=cell.name, tool_mode="recorded" if spec.tool_time else "none",
                               thinking=spec.thinking, tool_choice="none")
     before = efficiency.spec_counters(url)
@@ -102,21 +108,27 @@ def sse_usage(raw: bytes) -> dict:
 
 def convert(recordings: list[Path], out: Path) -> dict:
     """Proxy recordings (index.jsonl, <seq>.req.json.gz, <seq>.resp.gz) -> an agentperf-format replay directory."""
+    from evals.infer_bench import anthropic
     convs: dict[str, list[dict]] = {}
-    skipped = 0
+    skipped, formats, serving = 0, {"openai": 0, "anthropic": 0}, []
     for rec_dir in recordings:
+        serving += [{"recording": str(p.parent), **json.loads(p.read_text())} for p in sorted(rec_dir.rglob("serving.json"))]
         for idx in sorted(rec_dir.rglob("index.jsonl")):
             for line in idx.read_text().splitlines():
                 r = json.loads(line)
-                if r.get("seq") is None or r.get("status") != 200 or not str(r.get("path", "")).endswith("/chat/completions"):
+                path = str(r.get("path", "")).split("?")[0]
+                if r.get("seq") is None or r.get("status") != 200 or not path.endswith(("/chat/completions", "/v1/messages")):
                     skipped += 1
                     continue
                 req = json.loads(gzip.decompress((idx.parent / f"{r['seq']:06d}.req.json.gz").read_bytes()))
-                usage = sse_usage(gzip.decompress((idx.parent / f"{r['seq']:06d}.resp.gz").read_bytes()))
+                raw = gzip.decompress((idx.parent / f"{r['seq']:06d}.resp.gz").read_bytes())
+                kind = "anthropic" if path.endswith("/v1/messages") else "openai"
+                req, usage = (anthropic.to_chat(req), anthropic.usage(raw)) if kind == "anthropic" else (req, sse_usage(raw))
                 msgs = req.get("messages") or []
                 if not msgs or not usage.get("completion_tokens"):
                     skipped += 1
                     continue
+                formats[kind] += 1
                 key = hashlib.sha256(json.dumps(msgs[:2], sort_keys=True).encode()).hexdigest()[:12]
                 convs.setdefault(key, []).append({"t0": r["t0"], "t_end": r.get("t_end"), "req": req, "usage": usage})
     (out / "traces").mkdir(parents=True, exist_ok=True)
@@ -136,6 +148,7 @@ def convert(recordings: list[Path], out: Path) -> dict:
         tasks.append({"task_id": key, "trace": f"traces/{key}.jsonl", "model_calls": len(rows),
                       "first_model": turns[0]["req"].get("model")})
     manifest = {"name": "infer-bench recording", "mode": "single_user_agentic_replay", "version": 1,
-                "sources": [str(p) for p in recordings], "tasks": tasks}
+                "sources": [str(p) for p in recordings], "formats": formats, "serving": serving,
+                "models": sorted({t["first_model"] for t in tasks if t["first_model"]}), "tasks": tasks}
     (out / "manifest-arm64.json").write_text(json.dumps(manifest, indent=1) + "\n")
     return {"conversations": len(tasks), "turns": sum(t["model_calls"] for t in tasks), "skipped": skipped}

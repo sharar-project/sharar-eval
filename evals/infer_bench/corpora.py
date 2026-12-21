@@ -1,5 +1,6 @@
 """The prompts of each corpus. Every request opens with its own tag, so no two requests share a cached prefix, within a
-cell or across runs.
+cell or across runs. A corpus's pool is split into public and hidden items (evals/infer_bench/hidden.py) before any
+request is drawn from it.
 
 - chat, prose, code, math: the 8 hand-written prompts per test of evals/speed/decode.py, with its output caps
   (256 / 1,024 / 1,024 / 768) and natural stops. Context "short".
@@ -19,7 +20,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
-from evals.infer_bench import graded
+from evals.infer_bench import graded, hidden
 from evals.speed import decode
 
 SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
@@ -50,39 +51,45 @@ def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
     return [c for c in wanted if c in supported]
 
 
-def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
-    """n requests' items: id, the user message (tag first) or a whole conversation (`messages`, MRCR), the output cap,
-    and for graded corpora what grading needs."""
+def items(corpus: str, context: str, n: int, tag: str, split: str = "public") -> list[dict]:
+    """n requests' items, cycling the split's share of the pool: id, the user message (tag first) or a whole
+    conversation (`messages`: MRCR, toolcall), the output cap, and for graded corpora what grading needs. The split is
+    applied here, so it holds for every corpus."""
+    rows = hidden.select(pool(corpus, context), split, hidden.key())
+    if not rows:
+        raise SystemExit(f"infer-bench: corpus {corpus!r} at {context} has no {split} items")
+    return [tagged(rows[k % len(rows)], f"[request {tag}-{k}]") for k in range(n)]
+
+
+def pool(corpus: str, context: str) -> list[dict]:
+    """Every item of a corpus at a context, untagged, in a fixed order."""
     if corpus in SHORT:
         prompts, cap = SHORT[corpus]
-        return [{"id": f"{corpus}:{k % len(prompts)}", "content": f"[request {tag}-{k}] {prompts[k % len(prompts)]}",
-                 "max_tokens": cap} for k in range(n)]
+        return [{"id": f"{corpus}:{i}", "content": p, "max_tokens": cap} for i, p in enumerate(prompts)]
     if corpus in GRADED:
-        rows = graded_rows(corpus)
-        return [tagged(rows[k % len(rows)], f"[request {tag}-{k}]") for k in range(n)]
+        return graded_rows(corpus)
     if corpus == "ruler":
-        rows = ruler_rows(RULER_LENGTHS[context])
         from evals import ruler2
-        return [{"id": rows[k % len(rows)]["id"], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['question']}",
-                 "max_tokens": ruler2.MAX_TOKENS, "grade": {"kind": "ruler2", "match": rows[k % len(rows)]["match"],
-                                                            "expected": rows[k % len(rows)]["expected"],
-                                                            "group": rows[k % len(rows)]["group"]}}
-                for k in range(n)]
+        return [{"id": r["id"], "content": r["question"], "max_tokens": ruler2.MAX_TOKENS,
+                 "grade": {"kind": "ruler2", "match": r["match"], "expected": r["expected"], "group": r["group"]}}
+                for r in ruler_rows(RULER_LENGTHS[context])]
     if corpus in ("mrcr", "longproc"):
         from evals.infer_bench import longctx
-        return longctx.items(corpus, context, n, tag)
+        return longctx.pool(corpus, context)
     if corpus == "code-long":
         slices = code_slices(CONTEXTS[context] - WALKTHROUGH_TOKENS - 64)
-        return [{"id": f"code-long:{k % len(slices)}", "content": f"[request {tag}-{k}]\n{slices[k % len(slices)]}{WALKTHROUGH}",
-                 "max_tokens": WALKTHROUGH_TOKENS} for k in range(n)]
+        return [{"id": f"code-long:{i}", "content": f"\n{s}{WALKTHROUGH}", "max_tokens": WALKTHROUGH_TOKENS}
+                for i, s in enumerate(slices)]
     raise SystemExit(f"infer-bench: unknown corpus {corpus!r}")
 
 
 def tagged(row: dict, tag: str) -> dict:
+    """The row with its tag before the first message; content opening with a newline (code-long) takes no space."""
     if "messages" in row:
         from evals import agent_replay
         return {**row, "messages": agent_replay.isolate(row["messages"], tag + " ")}
-    return {**row, "content": f"{tag} {row['content']}"}
+    sep = "" if row["content"][:1] == "\n" else " "
+    return {**row, "content": f"{tag}{sep}{row['content']}"}
 
 
 def thinking(corpus: str, wanted: str | None) -> str:
