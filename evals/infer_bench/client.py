@@ -1,5 +1,6 @@
 """One streamed chat request, recorded for the log: when it was sent, every content chunk's arrival time and length,
-the text (reply and reasoning apart), usage, finish reason, or the error."""
+the text (reply and reasoning apart), the tool calls (deltas joined per index, only when there are some), usage, finish
+reason, or the error."""
 from __future__ import annotations
 
 import json
@@ -15,7 +16,7 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
     body = {**body, "stream": True, "stream_options": {"include_usage": True}}
     rec = {"sent": round(time.monotonic() - t0, 6), "chunks": [], "text": "", "reasoning": "", "usage": None,
            "finish": None, "error": None}
-    text, reasoning = [], []
+    text, reasoning, calls = [], [], {}
     try:
         req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -30,8 +31,15 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
                     delta = choice.get("delta") or {}
                     content = delta.get("content") or ""
                     thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                    if content or thought:
-                        rec["chunks"].append([round(time.monotonic() - t0, 6), len(content) + len(thought)])
+                    called = 0
+                    for tc in delta.get("tool_calls") or []:
+                        c = calls.setdefault(tc.get("index", 0), {"name": None, "arguments": ""})
+                        f = tc.get("function") or {}
+                        c["name"] = c["name"] or f.get("name")
+                        c["arguments"] += f.get("arguments") or ""
+                        called += len(f.get("name") or "") + len(f.get("arguments") or "")
+                    if content or thought or called:
+                        rec["chunks"].append([round(time.monotonic() - t0, 6), len(content) + len(thought) + called])
                         text.append(content)
                         reasoning.append(thought)
                     rec["finish"] = choice.get("finish_reason") or rec["finish"]
@@ -39,4 +47,6 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
         rec["error"] = f"{type(exc).__name__}: {exc}"[:500]
     rec["done"] = round(time.monotonic() - t0, 6)
     rec["text"], rec["reasoning"] = "".join(text), "".join(reasoning)
+    if calls:
+        rec["tool_calls"] = [calls[i] for i in sorted(calls)]
     return rec

@@ -4,10 +4,11 @@ cell or across runs.
 - chat, prose, code, math: the 8 hand-written prompts per test of evals/speed/decode.py, with its output caps
   (256 / 1,024 / 1,024 / 768) and natural stops. Context "short".
 - ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
-  tasks interleaved, at 8k / 16k / 32k / 64k / 128k. Answers are short, so these cells are mostly prefill and the
-  start of decode; each item keeps what grading needs.
+  tasks interleaved, at 8k / 16k / 32k / 64k / 128k / 256k (257,024 tokens: RULER_LENGTHS). Answers are short, so
+  these cells are mostly prefill and the start of decode; each item keeps what grading needs.
 - gsm8k, mgsm, humaneval: graded short corpora, the prompts and caps of evals/accuracy_eval.py (`sharar-eval run`'s
   tasks), items in file order (MGSM: the languages in turn), each request carrying what `infer-bench grade` needs.
+- mbpp, mmlupro, gpqa, ifeval, ifbench, wmt, math500, multilingual, toolcall: evals/infer_bench/graded.py.
 - code-long: CPython source from the pinned needle corpus (evals/long_context.py) cut to the context, then a request
   to walk through it, capped at 1,024 tokens: long decode at long context on real code.
 """
@@ -16,13 +17,17 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
+from evals.infer_bench import graded
 from evals.speed import decode
 
 SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
-GRADED = ("gsm8k", "mgsm", "humaneval")
+GRADED = ("gsm8k", "mgsm", "humaneval", *graded.CORPORA)
 LONG = ("ruler", "code-long")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
-RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k")
+RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k", "256k")
+# RULER at 256k: 5,120 tokens under 262,144, so the prompt, the chat template and a 4,096-token answer fit a
+# 262,144-token window. Its set takes over ten minutes to make (the first of its twelve tasks alone: 55 s).
+RULER_LENGTHS = {**CONTEXTS, "256k": 257024}
 WALKTHROUGH = ("\n\nWalk through the code above file by file: for each function or class, say what it does and how it "
                "is used. Be thorough.")
 WALKTHROUGH_TOKENS = 1024
@@ -48,10 +53,9 @@ def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
                  "max_tokens": cap} for k in range(n)]
     if corpus in GRADED:
         rows = graded_rows(corpus)
-        return [{**rows[k % len(rows)], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['content']}"}
-                for k in range(n)]
+        return [tagged(rows[k % len(rows)], f"[request {tag}-{k}]") for k in range(n)]
     if corpus == "ruler":
-        rows = ruler_rows(CONTEXTS[context])
+        rows = ruler_rows(RULER_LENGTHS[context])
         from evals import ruler2
         return [{"id": rows[k % len(rows)]["id"], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['question']}",
                  "max_tokens": ruler2.MAX_TOKENS, "grade": {"kind": "ruler2", "match": rows[k % len(rows)]["match"],
@@ -65,8 +69,22 @@ def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
     raise SystemExit(f"infer-bench: unknown corpus {corpus!r}")
 
 
+def tagged(row: dict, tag: str) -> dict:
+    if "messages" in row:
+        from evals import agent_replay
+        return {**row, "messages": agent_replay.isolate(row["messages"], tag + " ")}
+    return {**row, "content": f"{tag} {row['content']}"}
+
+
+def thinking(corpus: str, wanted: str | None) -> str:
+    """The thinking a cell sends: the spec's, else the corpus's own (math500: on), else off."""
+    return wanted or graded.THINKING.get(corpus, "off")
+
+
 @lru_cache(maxsize=None)
 def graded_rows(corpus: str) -> list[dict]:
+    if corpus in graded.CORPORA:
+        return graded.rows(corpus)
     from evals import accuracy_eval as acc
     cap = acc.TASKS[corpus][1]
     missing = [f for f in acc.TASKS[corpus][0] if not (acc.ROOT / f).exists()]
@@ -93,7 +111,9 @@ def ruler_rows(length: int) -> list[dict]:
     from evals import ruler2
     path = ruler2.DATA / f"ruler2-{length}.jsonl"
     if not path.exists():
-        raise SystemExit(f"infer-bench: {path} is missing; run `sharar-eval ruler2 prepare --length {length}`")
+        how = ("sharar-eval datasets fetch" if length in ruler2.LENGTHS.values()
+               else f"sharar-eval ruler2 prepare --length {length}")
+        raise SystemExit(f"infer-bench: {path} is missing; run `{how}`")
     return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]  # not splitlines: the text holds U+2028
 
 

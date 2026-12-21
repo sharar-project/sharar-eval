@@ -6,8 +6,9 @@
     sharar-eval infer-bench report runs/ib/x [runs/ib/base]
     sharar-eval infer-bench run --url URL --preset L1 --out runs/ib/l1-cand      # graded corpora, every item once
     sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
-    sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict
-    sharar-eval infer-bench list
+    sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict and its power
+    sharar-eval infer-bench run --url URL --corpus math500,mmlupro,toolcall --requests 200 --out runs/ib/hard
+    sharar-eval infer-bench list                                                  # presets with their power, corpora
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
 cell `cells/<corpus>-<context>-<dispatch>/`: requests.jsonl (the log: per request the item id, the prompt's sha256,
@@ -15,11 +16,13 @@ the request fields but the messages, the stream's timings, the reply, usage and 
 summary). A finished cell is skipped on a rerun, so an interrupted run resumes. Before each cell the engine's prefix
 cache is flushed where the engine registry (evals/workloads/bench_v1.json) gives an endpoint; every request opens
 with its own tag either way. Speculation counters (Hibana's /get_server_info spec_stats) are read before and after
-each cell: accept_length is the mean tokens a request emits per verify round over the cell (tau).
+each cell: accept_length is the mean tokens a request emits per verify round over the cell (tau). Thinking is each
+corpus's own (on for math500, off for the rest) unless --thinking sets it for all; cell.json records the cell's.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import sys
@@ -72,13 +75,17 @@ def item_seed(spec: specs.Spec, item_id: str) -> int:
     return int.from_bytes(hashlib.sha256(f"{spec.seed}:{item_id}".encode()).digest()[:4], "big")
 
 
-def body(spec: specs.Spec, model: str, item: dict) -> dict:
-    b = {"model": model, "messages": [{"role": "user", "content": item["content"]}],
+def body(spec: specs.Spec, model: str, item: dict, thinking: str | None = None) -> dict:
+    """thinking: the cell's (corpora.thinking); by default the spec's, else off."""
+    thinking = thinking or spec.thinking or "off"
+    b = {"model": model, "messages": item.get("messages") or [{"role": "user", "content": item["content"]}],
          "max_tokens": spec.max_tokens or item["max_tokens"], **specs.sampling(spec.sampling)}
+    if item.get("tools"):
+        b["tools"] = item["tools"]
     if b.get("temperature"):
         b["seed"] = item_seed(spec, item["id"])
-    if spec.thinking in ("on", "off"):
-        b["chat_template_kwargs"] = {"enable_thinking": spec.thinking == "on"}
+    if thinking in ("on", "off"):
+        b["chat_template_kwargs"] = {"enable_thinking": thinking == "on"}
     return {**b, **spec.extra}
 
 
@@ -104,26 +111,29 @@ def closed_loop(url: str, key: str | None, bodies: list[dict], n: int) -> list[d
 
 
 def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context: str, dispatch: str, cell: Path) -> dict:
+    thinking = corpora.thinking(corpus, spec.thinking)
     if dispatch.startswith("sessions:"):
         bench.flush(args.url, args.engine)
-        summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch,
-                   **sessions.run_cell(args.url, model, spec, corpus, dispatch, cell, f"{tag}-{cell.name}")}
+        summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
+                   **sessions.run_cell(args.url, model, dataclasses.replace(spec, thinking=thinking), corpus, dispatch,
+                                       cell, f"{tag}-{cell.name}")}
         (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
         return summary
     n = specs.concurrency(dispatch)
     count = specs.requests(spec, corpus, n)
     items = corpora.items(corpus, context, count, f"{tag}-{cell.name}")
-    bodies = [body(spec, model, it) for it in items]
+    bodies = [body(spec, model, it, thinking) for it in items]
     bench.flush(args.url, args.engine)
     before = efficiency.spec_counters(args.url)
     recs = closed_loop(args.url, args.api_key, bodies, n)
     after = efficiency.spec_counters(args.url)
     with open(cell / "requests.jsonl", "w") as f:
         for it, b, r in zip(items, bodies, recs):
-            fields = {k: v for k, v in b.items() if k != "messages"}
-            f.write(json.dumps({"item": it["id"], "prompt_sha256": hashlib.sha256(it["content"].encode()).hexdigest(),
+            fields = {k: v for k, v in b.items() if k not in ("messages", "tools")}
+            prompt = it["content"] if "content" in it else json.dumps([b["messages"], b.get("tools")], sort_keys=True)
+            f.write(json.dumps({"item": it["id"], "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
                                 "request": fields, **({"grade": it["grade"]} if "grade" in it else {}), **r}) + "\n")
-    summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch,
+    summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
                **metrics.summarize(recs, n), "spec": efficiency.spec_delta(before, after)}
     (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
     return summary
@@ -236,6 +246,8 @@ def compare_cmd(args) -> int:
         half = (p["ci95"][1] - p["ci95"][0]) / 2
         print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
               f"p={p['p']:.3g}; this run sees a loss of about {half:.1f} points")
+        print(f"power: {100 * p['discordant']:.1f}% of {p['n']} answers changed, so 1.96 x sqrt(d/n) = "
+              f"{fmt(p['detectable'], 2)} points is the smallest loss this run detects")
     print(f"verdict: {r['verdict']}" + "".join(f"\n  {w}" for w in r["worse"]))
     return 0
 
@@ -256,14 +268,19 @@ def record_cmd(args) -> int:
 
 
 def list_(args) -> int:
+    from evals.infer_bench import grade, graded
     print("presets:")
     for name, p in specs.PRESETS.items():
         print(f"  {name:<10} " + "  ".join(f"{k}={','.join(v) if isinstance(v, tuple) else v}" for k, v in p.items()))
+        if power := grade.stated_power(p):
+            print(f"  {'':<10} power at 5% of answers changed: a pooled loss of {power['detectable']:.1f} points over "
+                  f"{power['n']} right/wrong items; " + ", ".join(f"{c} {v:.1f}" for c, v in power["by_corpus"].items()))
     print("corpora:")
     for name, (_, cap) in corpora.SHORT.items():
         print(f"  {name:<10} short prompts, output cap {cap}")
     for name in corpora.GRADED:
-        print(f"  {name:<10} graded, sharar-eval run's prompts and caps")
+        print(f"  {name:<10} {graded.ABOUT.get(name, 'graded, as sharar-eval run')}; thinking "
+              f"{graded.THINKING.get(name, 'off')} unless --thinking")
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N")
@@ -285,7 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight) or sessions:S/N (S open conversations)")
     r.add_argument("--sampling", help="greedy, or T,top_p,top_k (sampled requests carry a seed per item)")
     r.add_argument("--seed", type=int, help="another set of per-item seeds for a sampled run")
-    r.add_argument("--thinking", choices=("on", "off", "server"), help="server: send nothing about thinking")
+    r.add_argument("--thinking", choices=("on", "off", "server"),
+                   help="every corpus (default: each corpus's own, on for math500, off for the rest); server: send nothing")
     r.add_argument("--max-tokens", type=int, help="replaces every corpus's output cap")
     r.add_argument("--requests-per-stream", type=int, help="a cell sends max(min-requests, N x this)")
     r.add_argument("--min-requests", type=int)

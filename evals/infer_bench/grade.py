@@ -1,38 +1,91 @@
 """Grading from the log, after the run, and the paired comparison of two runs.
 
-`infer-bench grade RUN` scores every logged request that carries grading data (graded corpora: gsm8k, mgsm, humaneval,
-ruler) with the scorers `sharar-eval run` uses, on the reply only (thinking is not graded), and writes grades.json per
-cell. A failed or empty request scores as wrong. Grading needs no server, so code is executed after the engine has
-been timed, not while.
+`infer-bench grade RUN` scores every logged request that carries grading data (the graded corpora and ruler) with the
+scorers `sharar-eval run`, `accuracy`, `hard` and `tts` use, on the reply only (thinking is not graded: text before a
+`</think>` left in the reply is dropped, and a reply capped inside its thinking scores as wrong, as hard_eval grades),
+and writes grades.json per cell. A failed or empty request scores as wrong. Grading needs no server, so code is
+executed after the engine has been timed, not while. Kinds: right/wrong (number, humaneval, mbpp, choice, ifeval,
+ifbench, math, toolcall) and 0-100 scores (ruler2, chrf).
 
 `infer-bench compare BASE CAND` pairs two runs of the same spec cell by cell: speed ratios and tau from the cells, and
 for graded cells the paired quality difference request by request (the same index is the same item in two runs of one
-spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for RULER's 0-100 scores. The verdict
+spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for 0-100 scores (RULER, chrF++). The verdict
 follows Hibana's lossy gate: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled
-right/wrong difference is below -2.0 points; the pooled interval's half-width is the smallest loss the run can see.
+right/wrong difference is below -2.0 points. Power: a paired right/wrong comparison of n items detects a loss of about
+1.96 x sqrt(d / n), d the share of items whose answer changed; a level states it at d = 5% before a run (`infer-bench
+list`), `compare` at the d it observed.
 """
 from __future__ import annotations
 
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BINARY = ("number", "humaneval")
+BINARY = ("number", "humaneval", "mbpp", "choice", "ifeval", "ifbench", "math", "toolcall")
+SCORED = ("ruler", "wmt")  # graded corpora scored 0-100, outside the pooled right/wrong
 POOLED_FLOOR = -2.0  # points
+DISCORDANT = 0.05  # the share of changed answers a level's power is stated at before a run
 
 
-def score(grade: dict, text: str):
-    """True/False for right/wrong tasks, 0-100 for RULER."""
+def score(grade: dict, text: str, rec: dict | None = None):
+    """True/False for right/wrong tasks, 0-100 for RULER and chrF++. `rec` is the logged request (toolcall's calls)."""
     from evals import accuracy_eval as acc
     kind = grade["kind"]
     if kind == "number":
         return acc.same_number(acc.gsm_pred(text), grade["gold"])
     if kind == "humaneval":
         return acc.he_check(acc.he_program(grade["prompt"], text, grade["entry_point"]), grade["test"], grade["entry_point"])[0]
+    if kind == "mbpp":
+        blocks = acc.BLOCK.findall(text)
+        return acc.he_check(grade["setup"] + "\n" + (max(blocks, key=len) if blocks else text), grade["test"], None)[0]
     if kind == "ruler2":
         from evals import ruler2
         return ruler2.score(grade["match"], text, grade["expected"])
+    if kind == "choice":
+        from evals import hard_eval
+        return hard_eval.choice_pred(text) == grade["gold"]
+    if kind in ("ifeval", "ifbench"):
+        from evals import hard_eval
+        return hard_eval.ifeval_grade(grade, text, kind)["correct"]
+    if kind == "chrf":
+        import sacrebleu
+        return sacrebleu.sentence_chrf(text.strip(), [grade["target"]], word_order=2).score
+    if kind == "math":
+        from evals.infer_bench import graded
+        return graded.math_right(text, grade["gold"])
+    if kind == "toolcall":
+        from evals.infer_bench import graded
+        return graded.toolcall_right(grade, rec or {})
     raise ValueError(f"unknown grade kind {kind!r}")
+
+
+def reply(rec: dict) -> str:
+    """The reply without its thinking, as accuracy_eval.ask takes it: after a `</think>` left in the text, and nothing
+    when thinking was on and the request was capped before any reply."""
+    text = rec.get("text") or ""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1].lstrip()
+    on = ((rec.get("request") or {}).get("chat_template_kwargs") or {}).get("enable_thinking")
+    if on and not rec.get("reasoning") and rec.get("finish") == "length":
+        return ""
+    return text
+
+
+def detectable(n: int, d: float = DISCORDANT) -> float | None:
+    """The smallest loss in points a paired right/wrong comparison of n items detects: 1.96 x sqrt(d / n)."""
+    return round(100 * 1.96 * math.sqrt(d / n), 2) if n else None
+
+
+def stated_power(preset: dict) -> dict | None:
+    """A level's right/wrong items per corpus and, at d = 5%, the loss each and the pool detect (None: not a level)."""
+    from evals.infer_bench import corpora, graded
+    counts = {c: n for c, n in (preset.get("requests") or {}).items()
+              if c in preset["corpus"] and c in corpora.GRADED and c not in (*SCORED, *graded.UNGRADED)}
+    if not counts:
+        return None
+    total = sum(counts.values())
+    return {"n": total, "detectable": detectable(total), "by_corpus": {c: detectable(n) for c, n in counts.items()}}
 
 
 def grade_cell(cell: Path) -> dict | None:
@@ -42,8 +95,9 @@ def grade_cell(cell: Path) -> dict | None:
         return None
 
     def one(r):
-        ok = not r.get("error") and r.get("text")
-        s = score(r["grade"], r["text"]) if ok else (False if r["grade"]["kind"] in BINARY else 0.0)
+        text = reply(r)
+        ok = not r.get("error") and (text or r.get("tool_calls"))
+        s = score(r["grade"], text, r) if ok else (False if r["grade"]["kind"] in BINARY else 0.0)
         return {"index": r["index"], "item": r["item"], "group": r["grade"].get("group", ""), "score": s}
 
     with ThreadPoolExecutor(max_workers=8) as pool:  # HumanEval runs each program in its own process
@@ -69,11 +123,13 @@ def grade_run(run: Path, force: bool = False) -> dict[str, dict]:
     return out
 
 
-def paired(base: dict, cand: dict) -> dict:
+def paired(base: dict, cand: dict) -> dict | None:
     from evals import hard_eval, suite
     b = {x["index"]: x["score"] for x in base["items"]}
     c = {x["index"]: x["score"] for x in cand["items"]}
     common = sorted(set(b) & set(c))
+    if not common:
+        return None
     if base["kind"] == "binary":
         return {"kind": "binary", **suite.paired_acc([bool(b[i]) for i in common], [bool(c[i]) for i in common]),
                 "pairs": [(bool(b[i]), bool(c[i])) for i in common]}
@@ -96,14 +152,16 @@ def compare(base_dir: Path, cand_dir: Path) -> dict:
                "request_ratio": ratio(sb, sc, "per_request_tps_p50"),
                "tau": [(sb.get("spec") or {}).get("accept_length"), (sc.get("spec") or {}).get("accept_length")],
                "invalid": bool(sb.get("invalid") or sc.get("invalid"))}
-        if name in grades_b and name in grades_c:
-            q = paired(grades_b[name], grades_c[name])
+        if name in grades_b and name in grades_c and (q := paired(grades_b[name], grades_c[name])):
             pairs += q.pop("pairs", [])
             if q["p"] < 0.05 and q["losses"] > q["wins"]:
                 worse.append(f"{name}: {q['delta']:+.2f} points (p={q['p']:.3g})")
             row["quality"] = q
         rows.append(row)
     pooled = suite.paired_acc([a for a, _ in pairs], [b for _, b in pairs]) if pairs else None
+    if pooled:
+        pooled["discordant"] = (pooled["wins"] + pooled["losses"]) / pooled["n"]
+        pooled["detectable"] = detectable(pooled["n"], pooled["discordant"])
     if pooled and pooled["delta"] < POOLED_FLOOR:
         worse.append(f"pooled: {pooled['delta']:+.2f} points, below {POOLED_FLOOR}")
     graded = any("quality" in r for r in rows)

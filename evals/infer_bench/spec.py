@@ -21,7 +21,7 @@ class Spec:
     dispatch: tuple[str, ...] = ("closed:1",)
     sampling: str = "greedy"
     seed: int = 0
-    thinking: str = "off"  # on | off | server (send nothing)
+    thinking: str | None = None  # on | off | server (send nothing); None: each corpus's own (corpora.thinking)
     requests_per_stream: int = 4  # a cell at N in flight sends max(min_requests, N x this), so the queue outlasts ramp-up
     min_requests: int = 8
     max_tokens: int | None = None  # replaces every corpus's own cap
@@ -50,8 +50,9 @@ PRESETS = {
     # Accuracy levels (docs/infer-bench.md#accuracy-levels): every item once at 4 in flight, graded after the run.
     "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),
            "requests": {"gsm8k": 300, "humaneval": 164, "mgsm": 264, "ruler": 24}},
-    "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("32k", "128k"), "dispatch": ("closed:4",),
-           "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "ruler": 120}},
+    "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "mbpp", "mmlupro", "ifeval", "ruler"), "context": ("32k", "128k"),
+           "dispatch": ("closed:4",), "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "mbpp": 500,
+                                                   "mmlupro": 1400, "ifeval": 541, "ruler": 120}},
 }
 
 
