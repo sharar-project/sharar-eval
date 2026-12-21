@@ -5,6 +5,8 @@
     sharar-eval infer-bench run --url URL --preset speed --engine hibana --engine-version V --out runs/ib/x
     sharar-eval infer-bench report runs/ib/x [runs/ib/base]                   # with a second run: ratios to it
 
-Modules: spec (presets, the spec and its hash), corpora (the prompts), client (one streamed request), metrics (the
-steady-state window, the degeneration guard, speculation), run (cells, the log, the command).
+Modules: spec (presets, the spec and its hash), corpora (the prompts), graded (the graded corpora of sharar-eval
+accuracy, hard and tts, multilingual and toolcall), client (one streamed request), metrics (the steady-state window, the
+degeneration guard, speculation), run (cells, the log, the command), grade (grading from the log, compare, power),
+sessions (multi-turn dispatch and recording).
 """

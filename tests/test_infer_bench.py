@@ -153,3 +153,104 @@ def test_record_convert_then_replay_as_sessions(server, tmp_path):
     cell = json.loads((out / "cells/recorded-replay-replay-sessions2x1/cell.json").read_text())
     assert cell["sessions"] == 2 and cell["requests"] > 0 and cell["invalid"] is None
     assert cell["spec"]["accept_length"] == pytest.approx(4.0)
+
+
+def test_every_grade_kind_scores_the_reply_and_drops_the_thinking():
+    from evals.infer_bench import grade
+    mbpp = {"kind": "mbpp", "setup": "", "test": "assert add(2, 3) == 5"}
+    assert grade.score(mbpp, "```python\ndef add(a, b):\n    return a + b\n```") is True
+    assert grade.score(mbpp, "```python\ndef add(a, b):\n    return a - b\n```") is False
+    assert grade.score({"kind": "choice", "gold": "C"}, "It is the third.\nAnswer: C") is True
+    assert grade.score({"kind": "choice", "gold": "C"}, "Answer: (B)") is False
+    ifeval = {"kind": "ifeval", "prompt": "Say hi without commas.", "instruction_id_list": ["punctuation:no_comma"],
+              "kwargs": [{}]}
+    assert grade.score(ifeval, "hi there") is True and grade.score(ifeval, "hi, there") is False
+    chrf = {"kind": "chrf", "target": "Der Hund schläft im Garten."}
+    assert grade.score(chrf, " Der Hund schläft im Garten. ") == pytest.approx(100.0)
+    assert 0 < grade.score(chrf, "Der Hund schläft.") < 100
+    assert grade.score({"kind": "math", "gold": "\\frac{1}{2}"}, "so \\boxed{\\dfrac12}") is True
+    assert grade.score({"kind": "math", "gold": "(3,\\frac{\\pi}{2})"}, "\\boxed{(3, \\frac{\\pi}{2})}") is True
+    assert grade.score({"kind": "math", "gold": "5"}, "the answer is 5") is False  # no boxed answer
+    tools = {"kind": "toolcall", "tools": {"bash": ["command"]}}
+    call = {"text": "", "finish": "tool_calls", "tool_calls": [{"name": "bash", "arguments": '{"command": "ls"}'}]}
+    assert grade.score(tools, "", call) is True
+    for bad in ({**call, "tool_calls": [{"name": "bash", "arguments": '{"cmd": "ls"}'}]},   # a required parameter missing
+                {**call, "tool_calls": [{"name": "shell", "arguments": '{"command": "ls"}'}]},  # not offered
+                {**call, "tool_calls": [{"name": "bash", "arguments": '{"command": '}]},       # not JSON
+                {**call, "finish": "stop"},                                                     # finish disagrees
+                {"text": '<tool_call>{"name": "bash"}</tool_call>', "finish": "stop"}):          # written, not called
+        assert grade.score(tools, bad["text"], bad) is False
+    # the reply only: thinking left in the text is dropped, a reply capped inside its thinking is empty (wrong)
+    on = {"chat_template_kwargs": {"enable_thinking": True}}
+    assert grade.reply({"text": "Answer: 8</think>\n\nAnswer: 7", "request": on}) == "Answer: 7"
+    assert grade.reply({"text": "Answer: 7 and still thinking", "reasoning": "", "finish": "length", "request": on}) == ""
+    assert grade.reply({"text": "Answer: 7", "reasoning": "", "finish": "length", "request": {}}) == "Answer: 7"
+
+
+def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path):
+    from evals.infer_bench import corpora, grade
+    assert grade.detectable(164) == pytest.approx(3.42, abs=0.01)  # the doc's table: 164 items at d = 5%
+    l2 = grade.stated_power(spec.PRESETS["L2"])
+    assert l2["n"] == 1319 + 164 + 2750 + 500 + 1400 + 541  # ruler's 0-100 scores are not right/wrong
+    assert l2["by_corpus"]["mbpp"] == grade.detectable(500) and l2["detectable"] < 1.0
+    assert grade.stated_power(spec.PRESETS["smoke"]) is None
+    write_run(tmp_path / "base", "h", {"gsm8k-short-closed4": (100.0, numbers(["7"] * 100))})
+    write_run(tmp_path / "cand", "h", {"gsm8k-short-closed4": (100.0, numbers(["7"] * 96 + ["8"] * 4))})
+    pooled = grade.compare(tmp_path / "base", tmp_path / "cand")["pooled"]
+    assert pooled["discordant"] == pytest.approx(0.04) and pooled["detectable"] == grade.detectable(100, 0.04)
+    # chrF++ cells pair by bootstrap, as RULER's
+    wmt = lambda hyp: [{"index": i, "item": f"wmt:de_DE:{i}", "text": h, "error": None,
+                        "grade": {"kind": "chrf", "target": "Der Hund schläft.", "group": "de_DE"}} for i, h in enumerate(hyp)]
+    write_run(tmp_path / "wb", "w", {"wmt-short-closed4": (1.0, wmt(["Der Hund schläft."] * 6))})
+    write_run(tmp_path / "wc", "w", {"wmt-short-closed4": (1.0, wmt(["Der Hund schläft."] * 3 + ["Die Katze."] * 3))})
+    q = grade.compare(tmp_path / "wb", tmp_path / "wc")["cells"][0]["quality"]
+    assert q["kind"] == "score" and q["losses"] == 3 and q["delta"] < -30
+    # RULER at 256k leaves room for the template and a 4,096-token answer in a 262,144-token window
+    assert corpora.contexts("ruler", ("128k", "256k")) == ["128k", "256k"]
+    assert corpora.RULER_LENGTHS["256k"] + 4096 < 262144
+
+
+@pytest.mark.parametrize("corpus,first,count,cap,kind", [
+    ("mbpp", "mbpp:11", 500, 768, "mbpp"), ("mmlupro", "mmlupro:2804", 1400, 4096, "choice"), ("gpqa", None, 198, 8192, "choice"),
+    ("ifeval", "ifeval:1000", 541, 4096, "ifeval"), ("ifbench", "ifbench:0", 300, 4096, "ifbench"),
+    ("wmt", "wmt:de_DE:1", 1000, 1024, "chrf"), ("math500", "math500:test/precalculus/807.json", 500, 16384, "math"),
+    ("multilingual", "mgsm:bn:0", 3750, 768, None), ("toolcall", "toolcall:task_meeting_council_budget:0000", 168, 4096, "toolcall")])
+def test_graded_corpora_have_the_items_caps_and_grading_of_their_own_eval(corpus, first, count, cap, kind):
+    from evals.infer_bench import corpora
+    try:
+        rows = corpora.graded_rows(corpus)
+    except SystemExit as exc:
+        assert "sharar-eval datasets fetch" in str(exc)
+        pytest.skip(f"{corpus}: dataset not on this machine")
+    assert len(rows) == count and rows[0]["max_tokens"] == cap and len({r["id"] for r in rows}) == count
+    assert first is None or rows[0]["id"] == first
+    assert (rows[0].get("grade") or {}).get("kind") == kind
+    tagged = corpora.items(corpus, "short", 2, "t")
+    assert all("[request t-" in json.dumps(it.get("messages") or it["content"])[:400] for it in tagged)
+    if corpus == "multilingual":
+        assert [r["id"].split(":")[0] for r in rows[:4]] == ["mgsm", "wmt", "mgsm", "wmt"]
+    if corpus == "toolcall":
+        assert rows[0]["tools"] and rows[0]["grade"]["tools"] == {"bash": ["command"]}
+
+
+def test_thinking_follows_the_corpus_unless_given_and_tool_calls_are_logged_and_graded(server, tmp_path):
+    from evals.infer_bench import corpora, grade
+    try:
+        corpora.graded_rows("math500"), corpora.graded_rows("toolcall")
+    except SystemExit:
+        pytest.skip("math500 or the agentperf replay is not on this machine")
+    out = tmp_path / "run"
+    assert run.main(["run", "--url", server, "--corpus", "math500,toolcall", "--requests", "4", "--engine", "hibana",
+                     "--out", str(out)]) == 0
+    cells = {c: json.loads((out / "cells" / c / "cell.json").read_text()) for c in ("math500-short-closed1", "toolcall-short-closed1")}
+    assert cells["math500-short-closed1"]["thinking"] == "on" and cells["toolcall-short-closed1"]["thinking"] == "off"
+    logged = [json.loads(x) for x in (out / "cells/toolcall-short-closed1/requests.jsonl").read_text().splitlines()]
+    assert all("tools" not in r["request"] for r in logged)
+    called = [r for r in logged if r.get("tool_calls")]
+    assert called and called[0]["tool_calls"] == [{"name": "bash", "arguments": '{"command": "ls"}'}]
+    g = grade.grade_run(out)["toolcall-short-closed1"]
+    assert [x["score"] for x in g["items"]] == [bool(r.get("tool_calls")) for r in logged]
+    off = tmp_path / "off"  # --thinking overrides every corpus's own
+    assert run.main(["run", "--url", server, "--corpus", "math500", "--requests", "2", "--thinking", "off",
+                     "--engine", "hibana", "--out", str(off)]) == 0
+    assert json.loads((off / "cells/math500-short-closed1/cell.json").read_text())["thinking"] == "off"

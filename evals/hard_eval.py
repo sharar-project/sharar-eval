@@ -32,6 +32,7 @@ import random
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -69,7 +70,12 @@ def fetch() -> None:
     repo, rev, files = SOURCES["mmlupro"]
     out["mmlupro.jsonl"] = pq.read_table(io.BytesIO(download(repo, rev, files[0]))).to_pylist()
     repo, rev, files = SOURCES["gpqa"]
-    out["gpqa_diamond.jsonl"] = list(csv.DictReader(io.StringIO(download(repo, rev, files[0]).decode("utf-8"))))
+    try:
+        out["gpqa_diamond.jsonl"] = list(csv.DictReader(io.StringIO(download(repo, rev, files[0]).decode("utf-8"))))
+    except urllib.error.HTTPError as exc:  # gated: the other tasks are still written
+        if exc.code not in (401, 403):
+            raise
+        print(f"skip hard/gpqa_diamond.jsonl: HTTP {exc.code} (gated: set HF_TOKEN after accepting its terms)", flush=True)
     repo, rev, files = SOURCES["ifeval"]
     out["ifeval.jsonl"] = [json.loads(l) for l in download(repo, rev, files[0]).decode().splitlines() if l.strip()]
     repo, rev, _ = SOURCES["wmt"]
