@@ -37,7 +37,7 @@ class Spec:
     duration: int | None = None  # sessions cells: seconds of turns (default 300)
     tool_time: bool = False  # sessions cells: wait each turn's recorded tool time before the conversation's next turn
     split: str = "public"  # public | hidden (evals/infer_bench/hidden.py)
-    split_key: str | None = None  # the hidden key's fingerprint, set by build(): another key sends other items
+    split_key: str | None = None  # the hidden key's fingerprint (or its membership file's), set by build(): another key sends other items
     cells: tuple[str, ...] = ()  # "corpus context dispatch" each, replacing the corpus x context x dispatch product
     corpus_fields: dict = field(default_factory=dict)  # corpus -> fields replacing the spec's in its cells (thinking)
     measure: tuple[str, ...] = ()  # power, memory: sampled beside the cell (evals/infer_bench/power.py)
@@ -72,17 +72,18 @@ PRESETS = {
               "duration": 300},
     # Correctness under pressure: the same items unloaded and at 64 in flight, paired by `infer-bench pressure`.
     "pressure": {"corpus": ("gsm8k", "humaneval"), "dispatch": ("closed:1", "closed:64"),
-                 "requests": {"gsm8k": 300, "humaneval": 164}},
+                 "requests": {"gsm8k": 300, "humaneval": "all"}},
     # Accuracy levels (docs/infer-bench.md#accuracy-levels): every item once at 4 in flight, graded after the run.
+    # "all" is the split's whole pool: a count of the whole corpus would send a hidden key's public ~80% twice over.
     "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),
-           "requests": {"gsm8k": 300, "humaneval": 164, "mgsm": 264, "ruler": 24}},
+           "requests": {"gsm8k": 300, "humaneval": "all", "mgsm": 264, "ruler": 24}},
     "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "mbpp", "mmlupro", "ifeval", "ruler"), "context": ("32k", "128k"),
-           "dispatch": ("closed:4",), "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "mbpp": 500,
-                                                   "mmlupro": 1400, "ifeval": 541, "ruler": 120}},
-    # Every item once of the corpora L2 lacks ("all": each cell's whole pool, as MRCR's and LongProc's differ by context).
+           "dispatch": ("closed:4",), "requests": {"gsm8k": "all", "humaneval": "all", "mgsm": "all", "mbpp": "all",
+                                                   "mmlupro": "all", "ifeval": "all", "ruler": 120}},
+    # Every item once of the corpora L2 lacks (MRCR's and LongProc's pools also differ by context).
     "L3": {"corpus": ("gpqa", "ruler", "mrcr", "longproc", "math500"), "context": ("32k", "128k"),
-           "dispatch": ("closed:4",), "requests": {"gpqa": 198, "ruler": 120, "mrcr": "all", "longproc": "all",
-                                                   "math500": 500}},
+           "dispatch": ("closed:4",), "requests": {"gpqa": "all", "ruler": 120, "mrcr": "all", "longproc": "all",
+                                                   "math500": "all"}},
     # The scorecard's headline cells (evals/workloads/headline_v1.json); rsi runs them on the hidden split.
     "standard": STANDARD,
     "rsi": {**STANDARD, "split": "hidden"},
@@ -109,7 +110,7 @@ def build(preset: str | None, **overrides) -> Spec:
             raise SystemExit(f"infer-bench: cell {c!r} is not 'corpus context dispatch'")
     k = hidden.key()
     hidden.select([], base.get("split", "public"), k)  # refuses an unknown split, or hidden without its key
-    base["split_key"] = hidden.fingerprint(k)
+    base["split_key"] = hidden.split_key(k)
     for d in (*base.get("dispatch", ()), *(c.split()[2] for c in base.get("cells", ()))):
         if d.startswith("sessions:"):
             from evals.infer_bench import sessions

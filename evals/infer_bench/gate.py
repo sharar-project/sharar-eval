@@ -20,7 +20,8 @@ Verdict, the rules of Hibana's tools/lossy_gate.py over the paired cells of grad
   passed@Lk  not rejected otherwise.
   incomplete a level or required task did not run (data missing), no cell was graded, or no valid cell has a speed.
 `--level auto` escalates L1 -> L2 -> L3 while the result is close: not rejected and the pooled interval still allows a
-loss of more than 1.0 point (Hibana's screen rule). It stops at the first decisive level.
+loss of more than 1.0 point (Hibana's screen rule). It stops at the first decisive level, but not below `--min-level`
+unless rejected: a gate meant for `infer-bench rsi`, which takes L2 or L3 only, gives `--min-level L2`.
 """
 from __future__ import annotations
 
@@ -35,9 +36,9 @@ LEVELS = ("L1", "L2", "L3")
 LONG = ("ruler", "mrcr", "longproc")
 METHODS = {"kv-cache": LONG, "sparse-attention": LONG, "weight-quant": ("mmlupro", "gpqa"),
            "relaxed-acceptance": ("math500",), "other": ()}
-# Requests for a required corpus a level does not hold: every item once (MMLU-Pro: 100 per category, as Hibana's hard
-# battery; RULER: L2's 120 per length; MRCR and LongProc: each context's whole pool).
-REQUIRED_REQUESTS = {"ruler": 120, "mrcr": "all", "longproc": "all", "mmlupro": 1400, "gpqa": 198, "math500": 500}
+# Requests for a required corpus a level does not hold: every item of the split's pool once (MMLU-Pro's pool: 100 per
+# category, as Hibana's hard battery), but RULER's 120 per length as L2.
+REQUIRED_REQUESTS = {"ruler": 120, "mrcr": "all", "longproc": "all", "mmlupro": "all", "gpqa": "all", "math500": "all"}
 CHANGED = 0.05  # the share of changed answers a level's floor is stated at
 TIGHT_MARGIN = 1.0  # points: a pooled interval reaching below -1.0 is close, and the next level is run
 # Two runs of one configuration on a GB10 read steady ratios of 1.04-1.11 at 40-80 requests a cell: a gain at or under
@@ -197,7 +198,7 @@ def gate_cmd(args) -> int:
             (Path(args.out) / level).mkdir(parents=True, exist_ok=True)
             (Path(args.out) / level / "compare.json").write_text(json.dumps(cmp, indent=1) + "\n")
         print(line(r), flush=True)
-        if not r["close"]:
+        if not r["close"] and (r["verdict"] == "rejected" or LEVELS.index(level) >= LEVELS.index(args.min_level)):
             break
     final = results[-1]
     if final["close"]:
@@ -224,6 +225,8 @@ def add_parser(sub) -> None:
     g.add_argument("--base", help="a finished baseline run (default: the stored run of the candidate's spec)")
     g.add_argument("--cand", help="a finished candidate run: judge it without running anything")
     g.add_argument("--level", choices=(*LEVELS, "auto"), default="auto")
+    g.add_argument("--min-level", choices=LEVELS, default="L1",
+                   help="with --level auto: run at least to this level unless rejected (L2 for an RSI objective)")
     g.add_argument("--method", choices=list(METHODS), default="other", help="adds the tasks this kind of method must pass")
     g.add_argument("--out", help="run directories per level, compare.json per level and gate.json")
     g.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json")

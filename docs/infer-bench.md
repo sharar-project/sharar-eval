@@ -51,8 +51,8 @@ cross-engine comparison, and that can drive recursive self-improvement (RSI) of 
 2. **Speculation is visible.** Report accepted length (tau) wherever the engine exposes it, next to tok/s.
 3. **No speed figure without an accuracy level.** A speed number is quoted with the accuracy level its
    configuration passed, for example "142 tok/s @ L2", or "not graded".
-4. **Paired, powered statistics.** Two runs are compared item by item, and every accuracy level states the smallest
-   loss it can detect.
+4. **Paired, powered statistics.** Two runs are compared item by item, and every accuracy level states the loss it
+   detects 80% of the time.
 5. **Any engine over HTTP.** One required feature, optional extras, and a report that says "not exposed" where an
    extra is missing.
 6. **Frozen, versioned, with a held-out split.** Workloads are pinned by hash. A hidden split rotates per release so
@@ -164,7 +164,9 @@ agent runs.
 
 The half-width of a 95% interval on a paired difference is about 1.96 x sqrt(d / n), with n items and d the share
 whose answer changed. With d = 5%: 164 items give +-3.4 points, 300 give +-2.5, 500 give +-2.0, 1,319 give +-1.2,
-2,750 give +-0.8. Each level publishes the smallest loss it can detect, computed this way from its own d.
+2,750 give +-0.8. A true loss of that size is significant only half the time; one of about 2.8 x sqrt(d / n) (1.43x
+the half-width) is significant 80% of the time. Each level publishes that 80%-power loss over its own pool (`list` at
+d = 5%, `compare` at the d it observed); the lossless floor stays the interval half-width.
 
 | Level | Contents | Cost (Flash-Next, 4 streams) |
 |---|---|---|
@@ -176,7 +178,8 @@ whose answer changed. With d = 5%: 164 items give +-3.4 points, 300 give +-2.5, 
 **Verdict** (from Hibana's `tools/lossy_gate.py`, moved here so any engine gets one): rejected when any task is
 significantly worse (McNemar p < 0.05, more losses than wins) or the pooled loss exceeds 2.0 points, or the speed
 gain does not clear the noise; otherwise passed at that level. A lossless claim must instead hold within its floor.
-The gate escalates L1 -> L2 -> L3 while the result is close.
+The gate escalates L1 -> L2 -> L3 while the result is close, and with `--min-level L2` (what an RSI objective needs)
+runs L2 even after a decisive L1 unless L1 rejected.
 
 **Required tasks by kind of method:**
 
@@ -268,7 +271,7 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| R1 | `infer-bench` command, the spec and its presets | exists | `sharar-eval infer-bench run, grade, compare, gate, pressure, scorecard, rsi, check, l0, record, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler`, `long`, `cache`, `pressure`, `L1`, `L2`, `L3`, `standard`, `rsi` (`evals/infer_bench/`). The other speed commands still exist beside it ([open questions](#open-questions)) |
+| R1 | `infer-bench` command, the spec and its presets | exists | `sharar-eval infer-bench run, grade, compare, gate, pressure, scorecard, rsi, check, l0, record, report, list, hidden-ids`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler`, `long`, `cache`, `pressure`, `L1`, `L2`, `L3`, `standard`, `rsi` (`evals/infer_bench/`). The other speed commands still exist beside it ([open questions](#open-questions)) |
 | R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | Built for `infer-bench`: `requests.jsonl` per cell (item id, prompt sha256, request fields, chunk times and sizes, reply, tool calls, usage, finish, the engine's per-request counters) and `run.json` with the spec hash; a rerun resumes. Finished runs are stored by spec hash, engine, version and model (`run --save-baseline`, `--baselines`; default `$HIBANA_RESULTS/infer-bench/baselines`). Missing: the other commands' logs |
 | R3 | Steady-state window with natural stops and slot refill | exists | `infer-bench`'s closed loop and window (`evals/infer_bench/metrics.py`): from every stream decoding to the first stream draining, tokens placed on chunks by their text; also the per-request decode rate. Run on a GB10 (Flash-Next `--fast`): at 4 in flight the steady rate matched 4x the per-request rate on short prompts |
 | R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | exists | `infer-bench`: `closed:N` over every corpus (a flush or a tag per request isolates), `sessions:S/N` and `sessions:Fx/N` over agent corpora, `poisson:RATE[/MAX]` over the others (`openloop.py`): seeded arrivals by spec seed and cell, at most MAX in flight (default 64), the arrival-window tok/s, achieved rate, TTFT and end-to-end p50/p99 from the scheduled arrival, late arrivals. Poisson is not in the `scheduler` preset, since a rate depends on the engine. Poisson run on the mock server only |
@@ -293,8 +296,8 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| Q1 | Levels L1-L3 as named sets with stated power | partial | `infer-bench` presets `L1` (GSM8K 300, HumanEval 164, MGSM 264, RULER 16K/64K 24 each), `L2` (all of GSM8K, HumanEval and MGSM, MBPP 500, MMLU-Pro 1,400, IFEval 541, RULER 32K/128K 120 each) and `L3` (GPQA 198, RULER 32K/128K 120, every MRCR and LongProc item, MATH-500 500), every item once at 4 in flight (`--requests corpus=all` takes a cell's whole pool). `list` states each level's power at d = 5% (L1 1.6 points over 728 right/wrong items, L2 0.5 over 6,674, L3 1.7 over 698), `compare` at the observed d. Missing: the live agentic tasks; GPQA is gated (`HF_TOKEN`), so without it L3 is incomplete |
-| Q2 | Verdict rules and escalation in sharar-eval | exists | `infer-bench gate` (`gate.py`): lossless (nothing differs and the pooled interval within 1.96 x sqrt(0.05 / n)), passed@Lk, rejected (a cell or the pooled set significantly worse, pooled below -2.0 points, or the geometric-mean speed ratio not above x1.11, `--speed-floor`) or incomplete. `--level auto` escalates L1 -> L2 -> L3 while not rejected and the pooled interval reaches below -1.0 point; each level keeps its run directories, compare.json and gate.json. Run live on the mock server (L1 with `--method kv-cache`, L2); not yet against a real engine |
+| Q1 | Levels L1-L3 as named sets with stated power | partial | `infer-bench` presets `L1` (GSM8K 300, HumanEval 164, MGSM 264, RULER 16K/64K 24 each), `L2` (all of GSM8K, HumanEval and MGSM, MBPP 500, MMLU-Pro 1,400, IFEval 541, RULER 32K/128K 120 each) and `L3` (GPQA 198, RULER 32K/128K 120, every MRCR and LongProc item, MATH-500 500), every item once at 4 in flight: a whole corpus is `all`, the split's pool (about 80% of it under a hidden key, so no item is sent twice), and `compare` counts an item sent twice once. `list` states each level's power, the loss detected 80% of the time at d = 5% over the pool here (without a key: L1 2.3 points over 728 right/wrong items, L2 0.8 over 6,674, L3 2.4 over 698), `compare` at the observed d. Missing: the live agentic tasks; GPQA is gated (`HF_TOKEN`), so without it L3 is incomplete |
+| Q2 | Verdict rules and escalation in sharar-eval | exists | `infer-bench gate` (`gate.py`): lossless (nothing differs and the pooled interval within 1.96 x sqrt(0.05 / n)), passed@Lk, rejected (a cell or the pooled set significantly worse, pooled below -2.0 points, or the geometric-mean speed ratio not above x1.11, `--speed-floor`) or incomplete. `--level auto` escalates L1 -> L2 -> L3 while not rejected and the pooled interval reaches below -1.0 point, and not below `--min-level` (L2 for `rsi`) unless rejected; each level keeps its run directories, compare.json and gate.json. Run live on the mock server (L1 with `--method kv-cache`, L2); not yet against a real engine |
 | Q3 | L0 distribution distance over HTTP | partial | `infer-bench l0 --url BASE --cand-url CAND` (the 32 short prompts, greedy) or `l0 --runs BASE CAND` (runs made with `--logprobs K`): per domain KL(base||cand) on the base's top K, argmax agreement and where the replies diverge, compared only while the greedy replies agree. Missing: `logprobs` in Hibana (until then "L0 not exposed"), a calibrated floor, a run on real engines |
 | Q4 | Required tasks by kind of method | exists | `gate --method kv-cache|sparse-attention|weight-quant|relaxed-acceptance|other` adds RULER, MRCR, LongProc / MMLU-Pro, GPQA / MATH-500 (thinking on, its corpus's default) to the level run; a corpus without data is skipped with a note and the verdict is incomplete, naming it |
 | Q5 | Grading from a log, after the run | exists | `infer-bench grade RUN` scores GSM8K, MGSM, HumanEval, MBPP, MMLU-Pro, GPQA, IFEval, IFBench, MATH-500 and toolcall right/wrong, and RULER, WMT24++ (chrF++), MRCR and LongProc 0-100, from the logged replies with sharar-eval's scorers, no server needed. The reply only is graded: a reply capped inside its thinking scores wrong |
@@ -308,7 +311,7 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 | K2 | Replay of recorded sessions and open SWE trajectories at scale | partial | `infer-bench --corpus agent` (agentperf-local, 8 tasks, 168 turns) or `recorded:<dir>` at `sessions:S/N` (agent_replay's steady state, recorded output lengths). Missing: open SWE trajectories converted, and longer sessions |
 | K3 | Working-set sweep against cache capacity | partial | `sessions:Fx/N` sizes S as F x the KV capacity over the replay's mean open context per conversation (at least N); the capacity is `--cache-tokens`, else SGLang's `max_total_num_tokens` or Hibana's `kv_pages`, and cell.json records S, the capacity and the mean. The `cache` preset is sessions 0.5x/1x/2x/4x at 8 in flight. Missing: Hibana's mamba state slots and SSD tier in the capacity; a run on a GB10. On Flash-Next 16 open sessions (about 289K tokens open) still read 91% from cache |
 | K4 | Cache report: hit rate, recompute, TTFT per turn p50 and p99 | exists | `infer-bench` sessions cells report the cached share, open context, tokens recomputed (the conversation's previous prompt, capped at this one, minus cached tokens) and TTFT p50/p99 and cached share by turn bucket (0, 1-3, 4-7, 8-15, 16-31, 32+); `report` prints them per cell |
-| K5 | Correctness under pressure, paired | partial | `infer-bench pressure RUN [LOADED]` pairs each graded cell under load (closed:N > 1, poisson) item by item with the closed:1 cell of the same corpus, with compare's verdict; the `pressure` preset runs GSM8K 300 and HumanEval 164 at 1 and 64 in flight. Missing: graded sessions (the replay has no graders) |
+| K5 | Correctness under pressure, paired | partial | `infer-bench pressure RUN [LOADED]` pairs each graded cell under load (closed:N > 1, poisson) item by item (an index holding another item is not a pair) with the closed:1 cell of the same corpus, with compare's verdict; given LOADED, both runs must share sampling, seed, thinking, caps, extra fields, split, hidden key and per-corpus fields. The `pressure` preset runs GSM8K 300 and all of HumanEval at 1 and 64 in flight. Missing: graded sessions (the replay has no graders) |
 
 ### Speculation, hardware, engines
 
@@ -325,8 +328,8 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 | # | Change | Status | Today |
 |---|---|---|---|
 | S1 | Scorecard with headline cells and accuracy badges | exists | `--preset standard` runs the nine headline cells of `evals/workloads/headline_v1.json`; `infer-bench scorecard RUN --gate G` prints per cell steady and per-request tok/s, tau, TTFT p50 and a badge: @L1-@L3 from a gate (gate.json of `infer-bench gate`, for the run's engine version and model), not graded, INVALID or not run. Run end to end on the mock server only; the cells and their weights are still [open](#open-questions) |
-| S2 | Hidden split, rotated per release | exists | Spec field `split` (public, hidden): HMAC-SHA256 of the item id with `HIBANA_INFER_BENCH_HIDDEN_KEY` (or `_KEY_FILE`) hides 20% of every corpus's pool, at least one item, the agent tasks included; the key's fingerprint is in the spec hash and run.json. Public leaves the hidden share out; hidden refuses without the key; a new key per release rotates it. Without a key public sends every item. The pools are public, so whoever can compute the public split can infer the hidden one: the improving agent never gets the key |
-| S3 | RSI objective: one JSON result, gated | exists | `--preset rsi` and `infer-bench rsi RUN --gate G [--baseline B]`: RUN/rsi.json, the weighted geometric mean of headline steady tok/s or of ratios to a same-spec baseline; null with reasons unless every headline cell is valid, the run is hidden and the gate passed at L2 or L3 |
+| S2 | Hidden split, rotated per release | exists | Spec field `split` (public, hidden): HMAC-SHA256 of the item id with `HIBANA_INFER_BENCH_HIDDEN_KEY` (or `_KEY_FILE`) hides 20% of every corpus's pool, at least one item, the agent tasks included (toolcall's turns follow their agent task); the key's fingerprint is in the spec hash and run.json. Public leaves the hidden share out; hidden refuses without the key; a new key per release rotates it. The key holder writes the membership file (`infer-bench hidden-ids --out FILE`: every pool's hidden ids and the fingerprint), and `HIBANA_INFER_BENCH_HIDDEN_IDS=FILE` makes the improving agent's keyless public runs leave out the same items under the same spec hash; a pool the file does not list is refused. With neither, public sends every item, hidden share included, records no fingerprint and says so: not a run for an RSI agent. The pools are public, so whoever can compute the public split can infer the hidden one: the improving agent never gets the key |
+| S3 | RSI objective: one JSON result, gated | exists | `--preset rsi` and `infer-bench rsi RUN --gate G [--baseline B]`: RUN/rsi.json, the weighted geometric mean of headline steady tok/s or of ratios to a same-spec baseline; null with reasons unless every headline cell is valid, the run is hidden and the gate passed at L2 or L3 (`gate --level auto --min-level L2`) |
 | S4 | Versioned suite | exists | `bench_v1.json`, `efficiency_v1.json`, `h2h_v1.json`, `headline_v1.json`; a change makes a new version |
 
 ## Using what is built
@@ -345,7 +348,7 @@ sharar-eval infer-bench grade runs/ib/l1-cand                                   
 sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand                  # speed, tau, paired quality, verdict
 sharar-eval infer-bench compare runs/ib/l1-cand                                  # the base from the store by spec hash
 sharar-eval infer-bench gate --url BASE --candidate-url CAND --engine hibana --base-version V --cand-version V2 \
-    --method kv-cache --level auto --out runs/ib/gate                            # lossless, passed@Lk, rejected, incomplete
+    --method kv-cache --level auto --min-level L2 --out runs/ib/gate             # lossless, passed@Lk, rejected, incomplete
 sharar-eval infer-bench gate --base runs/ib/l1-base --cand runs/ib/l1-cand --level L1 --out runs/ib/gate-l1
 sharar-eval infer-bench l0 --url BASE --cand-url CAND                            # needs logprobs on both
 sharar-eval infer-bench run --url URL --preset pressure --out runs/ib/p && sharar-eval infer-bench pressure runs/ib/p
@@ -355,6 +358,8 @@ sharar-eval infer-bench run --url URL --corpus recorded:replay/ --dispatch sessi
 sharar-eval infer-bench report runs/ib/cache                                     # with the per-turn cache lines
 sharar-eval infer-bench run --url URL --preset standard --engine hibana --engine-version V --out runs/ib/std
 sharar-eval infer-bench scorecard runs/ib/std --gate runs/ib/gate
+HIBANA_INFER_BENCH_HIDDEN_KEY=... sharar-eval infer-bench hidden-ids --out ids.json     # for the agent's public runs
+HIBANA_INFER_BENCH_HIDDEN_IDS=ids.json sharar-eval infer-bench run --url URL --preset standard --out runs/ib/pub
 HIBANA_INFER_BENCH_HIDDEN_KEY=... sharar-eval infer-bench run --url URL --preset rsi --engine-version V --out runs/ib/rsi
 sharar-eval infer-bench rsi runs/ib/rsi --gate runs/ib/gate [--baseline runs/ib/rsi-main]
 ```

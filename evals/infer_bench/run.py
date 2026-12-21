@@ -41,7 +41,7 @@ per verify round over the cell (tau), None where the engine does not expose it. 
 corpus's own (on for math500, off for the rest) unless --thinking sets it for all; cell.json records the cell's.
 
 `--split hidden` sends only the keyed held-out share of every corpus and needs the key; `public` (the default) leaves
-that share out (evals/infer_bench/hidden.py). `scorecard` and `rsi` read the headline cells
+that share out, given the key or the membership file `infer-bench hidden-ids` writes with it (evals/infer_bench/hidden.py). `scorecard` and `rsi` read the headline cells
 (evals/infer_bench/scorecard.py).
 
 Dispatch: closed:N here, poisson:RATE[/MAX] in openloop.py, sessions:S/N and sessions:Fx/N in sessions.py. With
@@ -252,7 +252,8 @@ def run(args) -> int:
                   time.monotonic(), args.api_key)
     print(f"infer-bench {spec.digest()}: {len(plan)} cells into {out}", flush=True)
     if spec.split == "public" and not spec.split_key:
-        print("infer-bench: no hidden key set, so the public split sends every item", flush=True)
+        print("infer-bench: no hidden key or hidden-ids file set, so the public split sends every item, the hidden "
+              "share included", flush=True)
     for corpus, context, dispatch in plan:
         cell = out / "cells" / cell_name(corpus, context, dispatch)
         if (cell / "cell.json").exists():
@@ -358,8 +359,8 @@ def compare_cmd(args) -> int:
         half = (p["ci95"][1] - p["ci95"][0]) / 2
         print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
               f"p={p['p']:.3g}; this run sees a loss of about {half:.1f} points")
-        print(f"power: {100 * p['discordant']:.1f}% of {p['n']} answers changed, so 1.96 x sqrt(d/n) = "
-              f"{fmt(p['detectable'], 2)} points is the smallest loss this run detects")
+        print(f"power: {100 * p['discordant']:.1f}% of {p['n']} answers changed, so this run detects a loss of "
+              f"2.8 x sqrt(d/n) = {fmt(p['detectable'], 2)} points 80% of the time")
     print(f"verdict: {r['verdict']}" + "".join(f"\n  {w}" for w in r["worse"]))
     return 0
 
@@ -456,9 +457,11 @@ def list_(args) -> int:
     print("presets:")
     for name, p in specs.PRESETS.items():
         print(f"  {name:<10} " + "  ".join(f"{k}={','.join(v) if isinstance(v, tuple) else v}" for k, v in p.items()))
-        if power := grade.stated_power(p):
+        if (power := grade.stated_power(p)) and power["n"]:
             print(f"  {'':<10} power at 5% of answers changed: a pooled loss of {power['detectable']:.1f} points over "
-                  f"{power['n']} right/wrong items; " + ", ".join(f"{c} {v:.1f}" for c, v in power["by_corpus"].items()))
+                  f"{power['n']} right/wrong items is detected 80% of the time; "
+                  + ", ".join(f"{c} {v:.1f}" for c, v in power["by_corpus"].items())
+                  + (f"; data not here: {', '.join(power['missing'])}" if power["missing"] else ""))
     print("corpora:")
     for name, (_, cap) in corpora.SHORT.items():
         print(f"  {name:<10} short prompts, output cap {cap}")
@@ -573,8 +576,9 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
-    from evals.infer_bench import gate
+    from evals.infer_bench import gate, hidden
     gate.add_parser(sub)
+    hidden.add_parser(sub)
     args = ap.parse_args(argv)
     return args.fn(args)
 

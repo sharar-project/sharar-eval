@@ -3,7 +3,8 @@
 Greedy output changes with batch shape (docs/infer-bench.md#batch-invariance), so quality under load is judged
 statistically, not by identity. Every graded cell under load (any dispatch but closed:1) is paired item by item
 (grade.paired) with the cell of the same corpus and context at closed:1: within RUN (the `pressure` preset runs both),
-or, given LOADED, RUN's closed:1 cells with LOADED's cells, two runs that must send the same requests but for dispatch.
+or, given LOADED, RUN's closed:1 cells with LOADED's cells, two runs that must send the same requests but for dispatch
+(the same split under the same key included); an index holding another item in the two cells is not a pair.
 The verdict is compare's: worse when a pair is significantly worse (p < 0.05, more losses than wins) or the pooled
 right/wrong difference is below -2.0 points; the pooled interval's half-width is the loss the run can see.
 """
@@ -15,7 +16,8 @@ from pathlib import Path
 from evals.infer_bench import grade
 
 UNLOADED = "closed:1"
-SAME = ("sampling", "seed", "thinking", "max_tokens", "extra")  # what both runs must share
+# what both runs must share: how requests are sent, and which item each index holds (split, key, per-corpus fields)
+SAME = ("sampling", "seed", "thinking", "max_tokens", "extra", "split", "split_key", "corpus_fields")
 
 
 def pairs(unloaded: dict[str, dict], loaded: dict[str, dict]) -> list[tuple[str, str]]:

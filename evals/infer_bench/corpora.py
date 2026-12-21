@@ -55,7 +55,7 @@ def items(corpus: str, context: str, n: int | None, tag: str, split: str = "publ
     """n requests' items, cycling the split's share of the pool (n None: each of them once): id, the user message (tag
     first) or a whole conversation (`messages`: MRCR, toolcall), the output cap, and for graded corpora what grading
     needs. The split is applied here, so it holds for every corpus."""
-    rows = hidden.select(pool(corpus, context), split, hidden.key())
+    rows = hidden.select(pool(corpus, context), split, hidden.key(), f"{corpus} {context}")
     if not rows:
         raise SystemExit(f"infer-bench: corpus {corpus!r} at {context} has no {split} items")
     n = len(rows) if n is None else n

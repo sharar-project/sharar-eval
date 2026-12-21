@@ -10,12 +10,13 @@ ifbench, math, toolcall) and 0-100 scores (ruler2, chrf, mrcr, longproc).
 
 `infer-bench compare BASE CAND` pairs two runs of the same spec cell by cell: speed ratios and tau from the cells, and
 for graded cells the paired quality difference request by request (the same index is the same item in two runs of one
-spec): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for 0-100 scores (RULER, chrF++, MRCR,
+spec; an index whose items differ is left out, and an item sent twice counts once): McNemar and a normal interval for right/wrong tasks, a paired bootstrap for 0-100 scores (RULER, chrF++, MRCR,
 LongProc). The verdict
 follows Hibana's lossy gate: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled
-right/wrong difference is below -2.0 points. Power: a paired right/wrong comparison of n items detects a loss of about
-1.96 x sqrt(d / n), d the share of items whose answer changed; a level states it at d = 5% before a run (`infer-bench
-list`), `compare` at the d it observed.
+right/wrong difference is below -2.0 points. Power: the 95% interval of a paired right/wrong comparison of n items is
+about +-1.96 x sqrt(d / n), d the share of items whose answer changed, so a loss is detected (p < 0.05) 80% of the time
+from about 2.8 x sqrt(d / n); a level states that at d = 5% over its pool before a run (`infer-bench list`), `compare`
+at the d it observed.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ SCORED = ("ruler", "wmt")  # graded corpora scored 0-100, outside the pooled rig
 CODE = ("humaneval", "mbpp")
 POOLED_FLOOR = -2.0  # points
 DISCORDANT = 0.05  # the share of changed answers a level's power is stated at before a run
+POWER_Z = 1.96 + 0.84  # two-sided 5% test, 80% power
 
 
 def score(grade: dict, text: str, rec: dict | None = None):
@@ -84,19 +86,35 @@ def reply(rec: dict) -> str:
 
 
 def detectable(n: int, d: float = DISCORDANT) -> float | None:
-    """The smallest loss in points a paired right/wrong comparison of n items detects: 1.96 x sqrt(d / n)."""
-    return round(100 * 1.96 * math.sqrt(d / n), 2) if n else None
+    """The loss in points a paired right/wrong comparison of n items detects 80% of the time: 2.8 x sqrt(d / n)."""
+    return round(100 * POWER_Z * math.sqrt(d / n), 2) if n else None
+
+
+def pool_size(corpus: str, split: str) -> int | None:
+    """Items in a short corpus's pool on one side of the split, or None when its data is not here."""
+    from evals.infer_bench import corpora, hidden
+    try:
+        return len(hidden.select(corpora.pool(corpus, "short"), split, hidden.key(), f"{corpus} short"))
+    except SystemExit:
+        return None
 
 
 def stated_power(preset: dict) -> dict | None:
-    """A level's right/wrong items per corpus and, at d = 5%, the loss each and the pool detect (None: not a level)."""
+    """A level's right/wrong items per corpus, each count capped at its split's pool ("all": the pool), and at d = 5%
+    the loss each and the whole level detect (None: not a level). A corpus whose data is not here is left out, and named."""
     from evals.infer_bench import corpora, graded
-    counts = {c: n for c, n in (preset.get("requests") or {}).items()
-              if c in preset["corpus"] and c in corpora.GRADED and c not in (*SCORED, *graded.UNGRADED)}
-    if not counts:
+    counts, missing = {}, []
+    for c, n in (preset.get("requests") or {}).items():
+        if c in preset["corpus"] and c in corpora.GRADED and c not in (*SCORED, *graded.UNGRADED):
+            if (size := pool_size(c, preset.get("split", "public"))) is None:
+                missing.append(c)
+            else:
+                counts[c] = size if n == "all" else min(n, size)
+    if not counts and not missing:
         return None
     total = sum(counts.values())
-    return {"n": total, "detectable": detectable(total), "by_corpus": {c: detectable(n) for c, n in counts.items()}}
+    return {"n": total, "detectable": detectable(total), "by_corpus": {c: detectable(n) for c, n in counts.items()},
+            "missing": missing}
 
 
 def grade_cell(cell: Path) -> dict | None:
@@ -139,11 +157,22 @@ def grade_run(run: Path, force: bool = False) -> dict[str, dict]:
     return out
 
 
+def once(grades: dict) -> dict[int, tuple[str, object]]:
+    """index -> (item, score), each item at its first index only: a cell that cycled its pool counts an item once."""
+    out, seen = {}, set()
+    for x in sorted(grades["items"], key=lambda x: x["index"]):
+        if x["item"] not in seen:
+            seen.add(x["item"])
+            out[x["index"]] = (x["item"], x["score"])
+    return out
+
+
 def paired(base: dict, cand: dict) -> dict | None:
+    """The paired difference over the indices holding the same item in both cells (another item there is not a pair)."""
     from evals import hard_eval, suite
-    b = {x["index"]: x["score"] for x in base["items"]}
-    c = {x["index"]: x["score"] for x in cand["items"]}
-    common = sorted(set(b) & set(c))
+    bi, ci = once(base), once(cand)
+    common = sorted(i for i in set(bi) & set(ci) if bi[i][0] == ci[i][0])
+    b, c = {i: bi[i][1] for i in common}, {i: ci[i][1] for i in common}
     if not common:
         return None
     if base["kind"] == "binary":

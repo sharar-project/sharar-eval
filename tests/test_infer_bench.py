@@ -222,17 +222,29 @@ def test_one_reply_grades_the_same_every_time(tmp_path):
     assert len({x["score"] for x in grade.grade_cell(tmp_path)["items"]}) == 1
 
 
-def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path):
+def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path, monkeypatch):
     from evals.infer_bench import corpora, grade
-    assert grade.detectable(164) == pytest.approx(3.42, abs=0.01)  # the doc's table: 164 items at d = 5%
+    assert grade.detectable(164) == pytest.approx(4.89, abs=0.01)  # 164 items at d = 5%, detected 80% of the time
+    full = {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "mbpp": 500, "mmlupro": 1400, "ifeval": 541}
+    monkeypatch.setattr(grade, "pool_size", lambda c, split: full.get(c))
     l2 = grade.stated_power(spec.PRESETS["L2"])
-    assert l2["n"] == 1319 + 164 + 2750 + 500 + 1400 + 541  # ruler's 0-100 scores are not right/wrong
+    assert l2["n"] == sum(full.values())  # ruler's 0-100 scores are not right/wrong
     assert l2["by_corpus"]["mbpp"] == grade.detectable(500) and l2["detectable"] < 1.0
+    # a hidden key shrinks the pools: "all" is the public pool, and no count exceeds it
+    public = {c: int(0.8 * n) for c, n in full.items()}
+    monkeypatch.setattr(grade, "pool_size", lambda c, split: public.get(c))
+    assert grade.stated_power(spec.PRESETS["L2"])["n"] == sum(public.values())
+    assert grade.stated_power(spec.PRESETS["L1"])["by_corpus"] == {"gsm8k": grade.detectable(300), "humaneval":
+                                                                   grade.detectable(131), "mgsm": grade.detectable(264)}
     assert grade.stated_power(spec.PRESETS["smoke"]) is None
     write_run(tmp_path / "base", "h", {"gsm8k-short-closed4": (100.0, numbers(["7"] * 100))})
     write_run(tmp_path / "cand", "h", {"gsm8k-short-closed4": (100.0, numbers(["7"] * 96 + ["8"] * 4))})
     pooled = grade.compare(tmp_path / "base", tmp_path / "cand")["pooled"]
     assert pooled["discordant"] == pytest.approx(0.04) and pooled["detectable"] == grade.detectable(100, 0.04)
+    # an item sent twice (a cycled pool) is one pair, and an index holding another item in each run is none
+    one = {"kind": "binary", "items": [{"index": i, "item": f"gsm8k:{k}", "score": True} for i, k in enumerate([0, 1, 0, 1, 2])]}
+    other = {"kind": "binary", "items": [{"index": i, "item": f"gsm8k:{k}", "score": False} for i, k in enumerate([0, 1, 0, 1, 3])]}
+    assert grade.paired(one, other)["n"] == 2 and grade.paired(one, other)["losses"] == 2
     # chrF++ cells pair by bootstrap, as RULER's
     wmt = lambda hyp: [{"index": i, "item": f"wmt:de_DE:{i}", "text": h, "error": None,
                         "grade": {"kind": "chrf", "target": "Der Hund schläft.", "group": "de_DE"}} for i, h in enumerate(hyp)]
@@ -412,7 +424,7 @@ def test_record_convert_reads_anthropic_messages_beside_openai_chat(tmp_path):
 @pytest.fixture
 def no_key(monkeypatch):
     for prefix in ("HIBANA_", "SHARAR_"):
-        for name in ("INFER_BENCH_HIDDEN_KEY", "INFER_BENCH_HIDDEN_KEY_FILE"):
+        for name in ("INFER_BENCH_HIDDEN_KEY", "INFER_BENCH_HIDDEN_KEY_FILE", "INFER_BENCH_HIDDEN_IDS"):
             monkeypatch.delenv(prefix + name, raising=False)
     return monkeypatch
 
@@ -444,6 +456,51 @@ def test_hidden_split_is_keyed_disjoint_and_refused_without_its_key(no_key, tmp_
     (tmp_path / "key").write_text("release-1\n")
     no_key.setenv("SHARAR_INFER_BENCH_HIDDEN_KEY_FILE", str(tmp_path / "key"))
     assert spec.build("smoke").split_key == keyed.split_key  # a key file is the same key
+    # the membership file the key writes lets a keyless public run leave out the same items, and only those
+    assert hidden.export(hidden.key(), tmp_path / "ids.json", ("code",))["pools"] == 1
+    no_key.delenv("SHARAR_INFER_BENCH_HIDDEN_KEY_FILE")
+    no_key.setenv("HIBANA_INFER_BENCH_HIDDEN_IDS", str(tmp_path / "ids.json"))
+    assert {it["id"] for it in corpora.items("code", "short", None, "t")} == pub_code
+    assert spec.build("smoke").split_key == keyed.split_key and spec.build("smoke").digest() == keyed.digest()
+    with pytest.raises(SystemExit, match="does not list pool 'chat short'"):
+        corpora.items("chat", "short", 4, "t")
+    with pytest.raises(SystemExit, match="needs its key"):
+        corpora.items("code", "short", 4, "t", "hidden")
+    no_key.setenv("HIBANA_INFER_BENCH_HIDDEN_KEY", "release-2")
+    with pytest.raises(SystemExit, match="another key"):
+        spec.build("smoke")
+
+
+def test_levels_send_each_item_once_under_a_hidden_key(no_key):
+    from evals.infer_bench import corpora
+    no_key.setenv("HIBANA_INFER_BENCH_HIDDEN_KEY", "abc")
+    ran = 0
+    for level in ("L1", "L2", "L3"):
+        s = spec.build(level)
+        for c in (c for c in s.corpus if c in corpora.GRADED):
+            try:
+                ids = [it["id"] for it in corpora.items(c, "short", spec.requests(s, c, 4), "t")]
+            except SystemExit:
+                continue  # dataset not on this machine
+            ran += 1
+            assert len(ids) == len(set(ids)), f"{level} sends {c} items twice"
+    if not ran:
+        pytest.skip("no graded dataset on this machine")
+
+
+def test_toolcall_turns_fall_on_the_side_of_their_agent_task(monkeypatch):
+    from evals import agent_replay, datasets
+    from evals.infer_bench import graded, hidden
+    tasks = [{"task_id": f"task{t}", "rows": [
+        {"task_id": f"task{t}", "turn_id": f"task{t}:{i}", "recorded_tool_calls_after": True, "messages": [],
+         "tools": [{"function": {"name": "bash"}}]} for i in range(5)]} for t in range(40)]
+    monkeypatch.setattr(datasets, "ensure", lambda files: None)
+    monkeypatch.setattr(agent_replay, "load_tasks", lambda path: tasks)
+    rows, k = graded.toolcall_rows(), b"release-1"
+    hidden_tasks = {t["task_id"] for t in hidden.select([{**t, "id": t["task_id"]} for t in tasks], "hidden", k)}
+    public_turns = hidden.select(rows, "public", k)
+    assert hidden_tasks and public_turns and not {r["grade"]["group"] for r in public_turns} & hidden_tasks
+    assert {r["grade"]["group"] for r in hidden.select(rows, "hidden", k)} == hidden_tasks
 
 
 def test_standard_preset_runs_exactly_the_headline_cells(no_key):
@@ -640,6 +697,11 @@ def test_pressure_pairs_loaded_cells_with_closed1_item_by_item(tmp_path, capsys)
     write_run(tmp_path / "sampled", "h3", {"gsm8k-short-closed64": (300.0, numbers(["7"] * 60))}, {"sampling": "1.0,0.95,20"})
     with pytest.raises(SystemExit, match="sampling"):
         pressure.pressure(tmp_path / "p", tmp_path / "sampled")
+    # another key's public split holds other items at the same indices: not paired
+    write_run(tmp_path / "keyed", "h4", {"gsm8k-short-closed64": (300.0, numbers(["7"] * 60))},
+              {"sampling": "greedy", "split_key": "sha256:other"})
+    with pytest.raises(SystemExit, match="split_key"):
+        pressure.pressure(tmp_path / "p", tmp_path / "keyed")
     assert run.main(["pressure", str(tmp_path / "p")]) == 0
     assert "verdict: worse under load" in capsys.readouterr().out
 
@@ -833,6 +895,17 @@ def test_gate_escalates_while_close_and_stops_at_a_decisive_level(tmp_path, monk
     ran.clear()
     run.main(args)
     assert ran == ["L1"]  # a rejection is decisive
+    outcomes["L1"] = {**wide, "verdict": "lossless", "close": False}
+    ran.clear()
+    run.main(args)
+    assert ran == ["L1"]
+    ran.clear()
+    run.main(args + ["--min-level", "L2"])  # an RSI gate: lossless at L1 still runs L2, which rsi needs
+    assert ran == ["L1", "L2"] and scorecard.gate_badge(json.loads((tmp_path / "g/gate.json").read_text()), {})[0] == "@L2"
+    outcomes["L1"] = {**wide, "verdict": "rejected", "close": False}
+    ran.clear()
+    run.main(args + ["--min-level", "L2"])
+    assert ran == ["L1"]
     assert gate.close("passed@L1", quality(-0.5, (-1.6, 0.6), 0.4)) and not gate.close("rejected", quality(-3, (-5, -1), 0.01))
     assert not gate.close("lossless", quality(0.0, (-0.8, 0.8), 1.0))
 

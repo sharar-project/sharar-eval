@@ -135,7 +135,7 @@ def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path,
     s, n = parse(dispatch)
     from evals.infer_bench import hidden
     tasks = hidden.select([{**t, "id": t["task_id"]} for t in agent_replay.load_tasks(replay_dir(corpus))], spec.split,
-                          hidden.key())
+                          hidden.key(), f"{corpus} sessions")
     if not tasks:
         raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
     sized = None

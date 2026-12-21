@@ -16,7 +16,7 @@ them on their own, so an infer-bench cell and a `sharar-eval accuracy`, `hard` o
   model called a tool, sent with their tools, the sessions in turn; right when the reply is a well-formed call
   (agent_traffic's check: an offered tool, arguments a JSON object holding the required parameters, finish_reason
   tool_calls, no tool-call markup in the text). Another model wrote the history, so the call itself is not compared
-  with the recorded one.
+  with the recorded one. A turn falls on the side of the split its agent task does in the agent corpus.
 """
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def toolcall_rows() -> list[dict]:
                 continue
             tools = {x["function"]["name"]: (x["function"].get("parameters") or {}).get("required", [])
                      for x in t["tools"] if "function" in x}
-            turns.append({"id": f"toolcall:{t['turn_id']}", "messages": t["messages"], "tools": t["tools"],
+            turns.append({"id": f"toolcall:{t['turn_id']}", "split_id": t["task_id"], "messages": t["messages"], "tools": t["tools"],
                           "max_tokens": TOOLCALL_CAP, "grade": {"kind": "toolcall", "tools": tools, "group": t["task_id"]}})
         by_task.append(turns)
     return [ts[i] for i in range(max(map(len, by_task))) for ts in by_task if i < len(ts)]

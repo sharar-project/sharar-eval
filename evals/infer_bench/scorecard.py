@@ -134,7 +134,8 @@ def rsi(run_dir: Path, gate: dict | None = None, gate_path: Path | None = None, 
     if sp.get("split") != "hidden":
         reasons.append("the run is not on the hidden split")
     if badge.lstrip("@") not in RSI_LEVELS:
-        reasons.append(f"accuracy {badge}, not L2 or better" + (f": {'; '.join(why)}" if why else ""))
+        reasons.append(f"accuracy {badge}, not L2 or better" + (f": {'; '.join(why)}" if why else "")
+                       + (" (gate --level auto --min-level L2 runs L2)" if badge == "@L1" else ""))
     if base_meta and base_meta.get("spec_hash") != meta.get("spec_hash"):
         reasons.append("the baseline is a run of another spec")
     cells = []
