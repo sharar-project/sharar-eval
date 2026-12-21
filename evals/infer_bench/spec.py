@@ -52,6 +52,8 @@ PRESETS = {
            "requests": {"gsm8k": 300, "humaneval": 164, "mgsm": 264, "ruler": 24}},
     "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("32k", "128k"), "dispatch": ("closed:4",),
            "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "ruler": 120}},
+    "L3": {"corpus": ("gpqa", "ruler", "mrcr", "longproc", "math500"), "context": ("32k", "128k"),
+           "dispatch": ("closed:4",), "requests": {"gpqa": 198, "ruler": 120, "mrcr": 100, "longproc": 100, "math500": 500}},
 }
 
 

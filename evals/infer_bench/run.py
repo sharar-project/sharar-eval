@@ -7,6 +7,10 @@
     sharar-eval infer-bench run --url URL --preset L1 --out runs/ib/l1-cand      # graded corpora, every item once
     sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
     sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict
+    sharar-eval infer-bench run --url URL --preset L1 --engine-version main@abc --save-baseline --out runs/ib/l1-base
+    sharar-eval infer-bench compare runs/ib/l1-cand                               # the base found by its spec hash
+    sharar-eval infer-bench gate --url URL --candidate-url URL2 --base-version main@abc --method kv-cache \
+        --level auto --out runs/ib/gate-x                                         # lossless, passed@Lk or rejected
     sharar-eval infer-bench list
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -171,7 +175,15 @@ def run(args) -> int:
         cell.mkdir(parents=True, exist_ok=True)
         s = run_cell(args, spec, model, tag, corpus, context, dispatch, cell)
         print(row(s), flush=True)
+    if args.save_baseline:
+        from evals.infer_bench import baselines
+        print(f"baseline stored at {baselines.save(store(args), out)}")
     return 0
+
+
+def store(args) -> Path:
+    from evals.infer_bench import baselines
+    return Path(args.baselines) if args.baselines else baselines.default_store()
 
 
 def load_cells(run_dir: Path) -> dict[str, dict]:
@@ -221,6 +233,9 @@ def grade_cmd(args) -> int:
 
 def compare_cmd(args) -> int:
     from evals.infer_bench import grade
+    if args.cand is None:
+        from evals.infer_bench import baselines
+        args.cand, args.base = args.base, baselines.base_for(store(args), Path(args.base), args.base_version)
     r = grade.compare(Path(args.base), Path(args.cand))
     if args.json:
         Path(args.json).write_text(json.dumps(r, indent=1) + "\n")
@@ -297,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
     r.add_argument("--model", help="served model name (default: the first of /v1/models)")
     r.add_argument("--api-key")
+    r.add_argument("--save-baseline", action="store_true", help="store the finished run as the baseline of its spec")
+    r.add_argument("--baselines", help="the baseline store (default: $HIBANA_RESULTS/infer-bench/baselines)")
     r.set_defaults(fn=run)
     p = sub.add_parser("report", help="a run's cells; with a base run, the ratio of steady-state tok/s to it")
     p.add_argument("run")
@@ -307,8 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--force", action="store_true", help="grade again cells already graded")
     g.set_defaults(fn=grade_cmd)
     c = sub.add_parser("compare", help="two runs of one spec: speed ratios, tau, paired quality and a verdict")
-    c.add_argument("base")
-    c.add_argument("cand")
+    c.add_argument("base", help="the base run, or with no second run the candidate (its base found in the store)")
+    c.add_argument("cand", nargs="?")
+    c.add_argument("--baselines", help="the baseline store (default: $HIBANA_RESULTS/infer-bench/baselines)")
+    c.add_argument("--base-version", help="the stored baseline's engine version, when the store holds several")
     c.add_argument("--json", help="also write the comparison here")
     c.set_defaults(fn=compare_cmd)
     rc = sub.add_parser("record", help="proxy: record an agent's traffic (agent-traffic proxy); convert: recordings -> a replay")
@@ -316,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("rest", nargs=argparse.REMAINDER)
     rc.set_defaults(fn=record_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
+    from evals.infer_bench import gate
+    gate.add_parser(sub)
     args = ap.parse_args(argv)
     return args.fn(args)
 
