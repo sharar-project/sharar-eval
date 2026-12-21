@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 VERSION = "infer-bench-v0"  # changes when what a spec sends changes meaning; part of the hash
 
 SAMPLING = {"greedy": {"temperature": 0.0}}  # named presets; "T,top_p,top_k" is parsed by sampling()
+CARD_FIELDS = {"temperature": float, "top_p": float, "top_k": int, "min_p": float}  # what model-card takes from a config
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,12 @@ PRESETS = {
     "drafter": {"corpus": ("code", "math", "ruler", "code-long"), "context": ("8k", "16k", "32k", "64k", "128k"),
                 "dispatch": ("closed:1",)},
     "scheduler": {"corpus": ("chat", "code", "math"), "dispatch": ("closed:1", "closed:4", "closed:16", "closed:64")},
-    "cache": {"corpus": ("agent",), "dispatch": ("sessions:8/8", "sessions:32/8", "sessions:64/8"), "duration": 300},
+    # The working-set sweep: open conversations sized to 0.5x-4x the engine's KV capacity (--cache-tokens or reported).
+    "cache": {"corpus": ("agent",), "dispatch": ("sessions:0.5x/8", "sessions:1x/8", "sessions:2x/8", "sessions:4x/8"),
+              "duration": 300},
+    # Correctness under pressure: the same items unloaded and at 64 in flight, paired by `infer-bench pressure`.
+    "pressure": {"corpus": ("gsm8k", "humaneval"), "dispatch": ("closed:1", "closed:64"),
+                 "requests": {"gsm8k": 300, "humaneval": 164}},
     # Accuracy levels (docs/infer-bench.md#accuracy-levels): every item once at 4 in flight, graded after the run.
     "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),
            "requests": {"gsm8k": 300, "humaneval": 164, "mgsm": 264, "ruler": 24}},
@@ -72,6 +78,8 @@ def build(preset: str | None, **overrides) -> Spec:
         if d.startswith("sessions:"):
             from evals.infer_bench import sessions
             sessions.parse(d)
+        elif d.startswith("poisson:"):
+            poisson(d)
         else:
             concurrency(d)
     sampling(base.get("sampling", "greedy"))
@@ -82,16 +90,40 @@ def concurrency(dispatch: str) -> int:
     """N of `closed:N`: N requests in flight, a finished one's slot refilled at once from the queue."""
     kind, _, n = dispatch.partition(":")
     if kind != "closed" or not n.isdigit() or int(n) < 1:
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N or sessions:S/N (poisson is not built yet)")
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N, sessions:S/N or poisson:RATE[/MAX]")
     return int(n)
 
 
+POISSON_MAX = 64  # in-flight cap of poisson:RATE: one thread per request in flight, so an overloaded engine is bounded
+
+
+def poisson(dispatch: str) -> tuple[float, int]:
+    """RATE and MAX of `poisson:RATE[/MAX]`: open-loop arrivals at RATE requests a second, at most MAX in flight."""
+    try:
+        kind, _, rest = dispatch.partition(":")
+        rate, _, cap = rest.partition("/")
+        r, m = float(rate), int(cap) if cap else POISSON_MAX
+        assert kind == "poisson" and 0 < r < float("inf") and m >= 1
+        return r, m
+    except (ValueError, AssertionError):
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not poisson:RATE[/MAX] with RATE > 0, MAX >= 1") from None
+
+
 def sampling(name: str) -> dict:
-    """Request fields for a sampling name: a preset, or "T,top_p,top_k"."""
+    """Request fields for a sampling name: a preset, "T,top_p,top_k", or "model-card:k=v,..." as the run resolved it
+    from the checkpoint's generation config (modelcard.py), so the values are in the spec's hash."""
     if name in SAMPLING:
         return dict(SAMPLING[name])
+    if name == "model-card":
+        raise SystemExit("infer-bench: sampling model-card is resolved by `infer-bench run` (--generation-config)")
+    if name.startswith("model-card:"):
+        try:
+            pairs = [x.split("=") for x in name.split(":", 1)[1].split(",") if x]
+            return {k: CARD_FIELDS[k](v) for k, v in pairs}
+        except (KeyError, ValueError):
+            raise SystemExit(f"infer-bench: sampling {name!r} is not model-card:k=v,... over {', '.join(CARD_FIELDS)}") from None
     try:
         t, p, k = name.split(",")
         return {"temperature": float(t), "top_p": float(p), "top_k": int(k)}
     except ValueError:
-        raise SystemExit(f"infer-bench: sampling {name!r} is not {'|'.join(SAMPLING)} or T,top_p,top_k") from None
+        raise SystemExit(f"infer-bench: sampling {name!r} is not {'|'.join(SAMPLING)}, model-card or T,top_p,top_k") from None

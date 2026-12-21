@@ -7,6 +7,12 @@
     sharar-eval infer-bench run --url URL --preset L1 --out runs/ib/l1-cand      # graded corpora, every item once
     sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
     sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict
+    sharar-eval infer-bench run --url URL --preset scheduler --dispatch poisson:2,poisson:8/32 --out runs/ib/x
+    sharar-eval infer-bench run --url URL --preset speed --sampling model-card --generation-config Org/Model@COMMIT ...
+    sharar-eval infer-bench run --url URL --preset speed --reference runs/ib/main --out runs/ib/x   # guard vs main
+    sharar-eval infer-bench report runs/ib/x --reference runs/ib/main             # the reference checks, after the fact
+    sharar-eval infer-bench run --url URL --preset cache --cache-tokens 600000 --out runs/ib/cache  # sessions:Fx/N
+    sharar-eval infer-bench run --url URL --preset pressure --out runs/ib/p && sharar-eval infer-bench pressure runs/ib/p
     sharar-eval infer-bench list
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -16,6 +22,10 @@ summary). A finished cell is skipped on a rerun, so an interrupted run resumes. 
 cache is flushed where the engine registry (evals/workloads/bench_v1.json) gives an endpoint; every request opens
 with its own tag either way. Speculation counters (Hibana's /get_server_info spec_stats) are read before and after
 each cell: accept_length is the mean tokens a request emits per verify round over the cell (tau).
+
+Dispatch: closed:N here, poisson:RATE[/MAX] in openloop.py, sessions:S/N and sessions:Fx/N in sessions.py. With
+--reference the guard also checks each cell against the same cell of a run of the same spec (reference.py).
+`--sampling model-card` resolves the checkpoint's generation config into the spec (modelcard.py).
 """
 from __future__ import annotations
 
@@ -28,7 +38,7 @@ import time
 from pathlib import Path
 
 from evals import bench, efficiency, suite
-from evals.infer_bench import client, corpora, metrics, sessions
+from evals.infer_bench import client, corpora, metrics, openloop, reference, sessions
 from evals.infer_bench import spec as specs
 
 WARMUP = "Say hello in one short sentence."
@@ -107,24 +117,35 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
     if dispatch.startswith("sessions:"):
         bench.flush(args.url, args.engine)
         summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch,
-                   **sessions.run_cell(args.url, model, spec, corpus, dispatch, cell, f"{tag}-{cell.name}")}
+                   **sessions.run_cell(args.url, model, spec, corpus, dispatch, cell, f"{tag}-{cell.name}",
+                                       getattr(args, "cache_tokens", None))}
         (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
         return summary
-    n = specs.concurrency(dispatch)
-    count = specs.requests(spec, corpus, n)
+    if dispatch.startswith("poisson:"):
+        rate, cap = specs.poisson(dispatch)
+        count = openloop.requests(spec, corpus, rate)
+    else:
+        n = specs.concurrency(dispatch)
+        count = specs.requests(spec, corpus, n)
     items = corpora.items(corpus, context, count, f"{tag}-{cell.name}")
     bodies = [body(spec, model, it) for it in items]
     bench.flush(args.url, args.engine)
     before = efficiency.spec_counters(args.url)
-    recs = closed_loop(args.url, args.api_key, bodies, n)
+    if dispatch.startswith("poisson:"):  # the schedule is seeded by the spec and the cell, not the run's tag
+        recs = openloop.send(args.url, args.api_key, bodies, openloop.schedule(rate, count, f"{spec.seed}:{cell.name}"), cap)
+    else:
+        recs = closed_loop(args.url, args.api_key, bodies, n)
     after = efficiency.spec_counters(args.url)
+    logged = [{"item": it["id"], "prompt_sha256": hashlib.sha256(it["content"].encode()).hexdigest(),
+               "request": {k: v for k, v in b.items() if k != "messages"},
+               **({"grade": it["grade"]} if "grade" in it else {}), **r} for it, b, r in zip(items, bodies, recs)]
     with open(cell / "requests.jsonl", "w") as f:
-        for it, b, r in zip(items, bodies, recs):
-            fields = {k: v for k, v in b.items() if k != "messages"}
-            f.write(json.dumps({"item": it["id"], "prompt_sha256": hashlib.sha256(it["content"].encode()).hexdigest(),
-                                "request": fields, **({"grade": it["grade"]} if "grade" in it else {}), **r}) + "\n")
+        f.writelines(json.dumps(r) + "\n" for r in logged)
     summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch,
-               **metrics.summarize(recs, n), "spec": efficiency.spec_delta(before, after)}
+               **(openloop.summarize(recs, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(recs, n)),
+               "spec": efficiency.spec_delta(before, after)}
+    if getattr(args, "reference", None):
+        summary = reference.apply(summary, logged, Path(args.reference))
     (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
     return summary
 
@@ -135,15 +156,24 @@ def served_model(url: str, key: str | None) -> str:
 
 
 def run(args) -> int:
+    if args.engine not in bench.SUITE["engines"]:
+        raise SystemExit(f"infer-bench: unknown engine {args.engine!r} (known: {', '.join(bench.SUITE['engines'])})")
+    info = bench.describe(args.url, args.engine)
+    card = None
+    if args.sampling == "model-card":
+        from evals.infer_bench import modelcard
+        card = modelcard.resolve(args.generation_config, info)
+    args.cache_tokens = args.cache_tokens or sessions.capacity(info)
     spec = specs.build(args.preset, corpus=args.corpus, context=args.context, dispatch=args.dispatch,
-                       sampling=args.sampling, seed=args.seed, thinking=args.thinking, max_tokens=args.max_tokens,
+                       sampling=card["sampling"] if card else args.sampling, seed=args.seed, thinking=args.thinking,
+                       max_tokens=args.max_tokens,
                        requests_per_stream=args.requests_per_stream, min_requests=args.min_requests,
                        requests=counts(args.requests) if args.requests else None,
                        extra=json.loads(args.extra) if args.extra else None, duration=args.duration,
                        tool_time=True if args.tool_time else None)
-    if args.engine not in bench.SUITE["engines"]:
-        raise SystemExit(f"infer-bench: unknown engine {args.engine!r} (known: {', '.join(bench.SUITE['engines'])})")
     plan = cells(spec)
+    if args.reference and json.loads((Path(args.reference) / "run.json").read_text())["spec_hash"] != spec.digest():
+        raise SystemExit(f"infer-bench: the reference {args.reference} is another spec, not {spec.digest()}")
     out = Path(args.out)
     model = args.model or served_model(args.url, args.api_key)
     meta = {"version": specs.VERSION, "spec": spec.as_dict(), "spec_hash": spec.digest(), "engine": args.engine,
@@ -158,7 +188,7 @@ def run(args) -> int:
     else:
         out.mkdir(parents=True, exist_ok=True)
         tag = time.strftime("%Y%m%d%H%M%S")
-        path.write_text(json.dumps({**meta, "tag": tag, "server": bench.describe(args.url, args.engine),
+        path.write_text(json.dumps({**meta, "tag": tag, "server": info, **({"generation_config": card} if card else {}),
                                     "evals_commit": suite.git("rev-parse", "HEAD") or suite.installed_commit(),
                                     "evals_tree": suite.evals_tree()}, indent=1) + "\n")
     client.stream(args.url, {"model": model, "messages": [{"role": "user", "content": WARMUP}], "max_tokens": 16},
@@ -197,14 +227,36 @@ def row(s: dict, base: dict | None = None) -> str:
             f"{'INVALID: ' if s.get('invalid') else ''}{notes}")
 
 
+def turns_line(s: dict) -> str | None:
+    """A sessions cell's cache report in one line: recompute, then TTFT p50/p99 by turn-index bucket."""
+    if "by_turn" not in s:
+        return None
+    sized = s.get("sized")
+    head = (f"    S={s['sessions']}" + (f" ({sized['factor']:g}x {sized['cache_tokens']} tokens / {sized['mean_open_context']:.0f})"
+                                       if sized else "") + "  recomputed "
+            + (f"{s['recomputed_tokens']} of {s['reusable_tokens']} reusable" if s.get("recomputed_tokens") is not None
+               else "not exposed"))
+    return head + "  ttft p50/p99 by turn: " + "  ".join(f"{k} {fmt(v['ttft_p50_s'], 3)}/{fmt(v['ttft_p99_s'], 3)}"
+                                                  for k, v in s["by_turn"].items())
+
+
 def report(args) -> int:
     run_dir = Path(args.run)
     base = load_cells(Path(args.base)) if args.base else {}
     meta = json.loads((run_dir / "run.json").read_text())
+    if args.reference:
+        reference.same_spec(run_dir, Path(args.reference))
     print(f"{run_dir}: {meta['engine']} {meta.get('engine_version') or ''} {meta['model']} {meta['spec_hash']}")
     print(HEADER)
     for name, s in load_cells(run_dir).items():
+        if args.reference and (run_dir / "cells" / name / "requests.jsonl").exists():
+            s = reference.apply(s, reference.log(run_dir / "cells" / name), Path(args.reference))
         print(row(s, base.get(name)))
+        if s.get("rate"):
+            print(f"    poisson {s['rate']:g}/s achieved {fmt(s.get('achieved_rate'), 2)}/s, {s['late']} late, "
+                  f"e2e p50 {fmt(s.get('e2e_p50_s'), 3)} p99 {fmt(s.get('e2e_p99_s'), 3)} s, peak {s['concurrency']} in flight")
+        if line := turns_line(s):
+            print(line)
     return 0
 
 
@@ -236,6 +288,24 @@ def compare_cmd(args) -> int:
         half = (p["ci95"][1] - p["ci95"][0]) / 2
         print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
               f"p={p['p']:.3g}; this run sees a loss of about {half:.1f} points")
+    print(f"verdict: {r['verdict']}" + "".join(f"\n  {w}" for w in r["worse"]))
+    return 0
+
+
+def pressure_cmd(args) -> int:
+    from evals.infer_bench import pressure
+    r = pressure.pressure(Path(args.run), Path(args.loaded) if args.loaded else None)
+    if args.json:
+        Path(args.json).write_text(json.dumps(r, indent=1) + "\n")
+    print(f"unloaded {r['run']}\nloaded   {r['loaded_run']}")
+    for p in r["pairs"]:
+        q = p["quality"]
+        scale = 100 if q["kind"] == "binary" else 1
+        print(f"{p['loaded']:<28} vs {p['unloaded']:<28} n={q['n']:<5} {q['base'] * scale:.1f} -> {q['cand'] * scale:.1f}  "
+              f"{q['delta']:+.2f} [{q['ci95'][0]:+.2f}, {q['ci95'][1]:+.2f}] p={q['p']:.3g}")
+    if p := r["pooled"]:
+        print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
+              f"p={p['p']:.3g}; this run sees a loss of about {(p['ci95'][1] - p['ci95'][0]) / 2:.1f} points")
     print(f"verdict: {r['verdict']}" + "".join(f"\n  {w}" for w in r["worse"]))
     return 0
 
@@ -282,8 +352,15 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--preset", choices=list(specs.PRESETS))
     r.add_argument("--corpus", type=csv, help="comma-separated corpora (infer-bench list)")
     r.add_argument("--context", type=csv, help="comma-separated contexts for long corpora: 8k,16k,32k,64k,128k,256k")
-    r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight) or sessions:S/N (S open conversations)")
-    r.add_argument("--sampling", help="greedy, or T,top_p,top_k (sampled requests carry a seed per item)")
+    r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight), poisson:RATE[/MAX] (requests a "
+                   "second, at most MAX in flight), sessions:S/N (S open conversations) or sessions:Fx/N (F x the cache)")
+    r.add_argument("--sampling", help="greedy, model-card (the checkpoint's generation config) or T,top_p,top_k "
+                   "(sampled requests carry a seed per item)")
+    r.add_argument("--generation-config", help="model-card's source: a generation_config.json, a checkpoint directory "
+                   "or REPO@COMMIT (default: the checkpoint the engine reports)")
+    r.add_argument("--reference", help="a run of the same spec (main's): flag replies far shorter or longer, tau far above")
+    r.add_argument("--cache-tokens", type=int, help="the engine's KV capacity in tokens for sessions:Fx/N "
+                   "(default: what the engine reports)")
     r.add_argument("--seed", type=int, help="another set of per-item seeds for a sampled run")
     r.add_argument("--thinking", choices=("on", "off", "server"), help="server: send nothing about thinking")
     r.add_argument("--max-tokens", type=int, help="replaces every corpus's output cap")
@@ -301,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("report", help="a run's cells; with a base run, the ratio of steady-state tok/s to it")
     p.add_argument("run")
     p.add_argument("base", nargs="?")
+    p.add_argument("--reference", help="apply the reference checks against this run of the same spec, from the logs")
     p.set_defaults(fn=report)
     g = sub.add_parser("grade", help="score a run's graded requests from its log (no server needed)")
     g.add_argument("run")
@@ -311,6 +389,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("cand")
     c.add_argument("--json", help="also write the comparison here")
     c.set_defaults(fn=compare_cmd)
+    pr = sub.add_parser("pressure", help="graded cells under load against closed:1, paired, with a verdict")
+    pr.add_argument("run")
+    pr.add_argument("loaded", nargs="?", help="the loaded cells from this run instead (same sampling and model)")
+    pr.add_argument("--json", help="also write the result here")
+    pr.set_defaults(fn=pressure_cmd)
     rc = sub.add_parser("record", help="proxy: record an agent's traffic (agent-traffic proxy); convert: recordings -> a replay")
     rc.add_argument("action", choices=("proxy", "convert"))
     rc.add_argument("rest", nargs=argparse.REMAINDER)
