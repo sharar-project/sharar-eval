@@ -80,7 +80,7 @@ The spec's hash names its log, so a baseline from main is run once per spec and 
 |---|---|---|
 | `corpus` | `code`, `chat`, `reasoning`, `multilingual`, `ruler`, `mrcr`, `longproc`, `recorded:<dir>` | [Corpora](#corpora) |
 | `context` | `1k,4k,16k,64k,128k,256k` | Where the corpus allows |
-| `dispatch` | `isolated`, `closed:N,...`, `sessions:S/N`, `poisson:rate` | [Dispatch](#dispatch) |
+| `dispatch` | `isolated`, `closed:N,...`, `sessions:S/N` or `sessions:Fx/N`, `poisson:RATE[/MAX]` | [Dispatch](#dispatch) |
 | `sampling` | `greedy`, `model-card`, `T,top_p,top_k`; `seeds=k` | Part of every cell's identity, since it moves tau |
 | `output` | `natural`, `fixed:N` | `natural` by default; `fixed` only for equal-work cross-engine cells |
 | `thinking` | `on`, `off`, an effort level | Checked by the pre-flight, not assumed |
@@ -98,8 +98,8 @@ The only run-time choice that changes what the engine sees.
 |---|---|---|
 | `isolated` | A fresh prompt per request, the cache flushed (or a nonce) per cell | Speed per corpus and context length |
 | `closed:N` | N requests in flight; a finished request's slot is refilled at once from the queue | Concurrency scaling |
-| `sessions:S/N` | S open multi-turn conversations, N agents taking turns; idle conversations wait while others run | Cache behaviour under multi-turn load |
-| `poisson:rate` | Open-loop arrivals | Tail latency under load |
+| `sessions:S/N` | S open multi-turn conversations, N agents taking turns; idle conversations wait while others run; `sessions:Fx/N` sizes S at F x the cache capacity | Cache behaviour under multi-turn load |
+| `poisson:RATE[/MAX]` | Open-loop arrivals, seeded, at most MAX in flight | Tail latency under load |
 
 ### Speed in the steady-state window, with natural stops
 
@@ -203,27 +203,29 @@ The gate escalates L1 -> L2 -> L3 while the result is close.
 
 | Stage | You changed | Command | Time | Answers |
 |---|---|---|---|---|
-| Inner loop | A kernel or fusion | `infer-bench run --preset smoke` | ~5 min | Speed on code at 4K with 1 request; L0 within its floor |
-| Speed | Anything, quality assumed | `infer-bench run --preset speed --grade none` | ~2-4 h | tok/s, TTFT and tau for every corpus x context (1K-256K) x concurrency (1-64), in the steady-state window, greedy and model-card; degenerate cells invalid |
-| Drafter | The proposer or its training | `--preset drafter` (all corpora x 1K-256K x 1 request, tau) | ~1-2 h | Where tau drops, item by item against main |
-| Scheduler | Batching or admission | `--preset scheduler` (`closed:1..64`, `poisson`; window, TTFT) | ~1 h | Steady-state throughput and tail latency |
-| Cache | Eviction, offload, prefix sharing | `infer-bench record` once, then `--preset cache` (sessions at 0.5-4x capacity) | ~2-4 h | Hit rate, recompute, TTFT per turn, quality under pressure |
-| Lossy option | Quantization, relaxed acceptance | `infer-bench gate --candidate ... --level auto` | 30 min to 2 days | Lossless, passed at a level, or rejected |
-| Release | Everything | `--preset standard --engine E` | ~8-12 h | The scorecard, every speed cell badged by accuracy level |
-| RSI loop | Whatever the agent changes | `--preset rsi --split hidden` | ~1 h | One JSON result: the objective and whether the gates passed |
+| Inner loop | A kernel or fusion | `infer-bench run --preset smoke` (code and chat, 1 and 4 in flight) | ~5 min | Speed and tau on short prompts; `l0` where the engine has `logprobs` |
+| Speed | Anything, quality assumed | `infer-bench run --preset speed --reference RUN` | ~2-4 h | tok/s, TTFT and tau for every corpus x context (8K-128K) x concurrency (1-16), in the steady-state window; degenerate cells invalid, also against main's run |
+| Drafter | The proposer or its training | `--preset drafter` (code, math, RULER, CPython x 8K-128K x 1 request, tau) | ~1-2 h | Where tau drops, cell by cell against main |
+| Long context | Attention, KV layout | `--preset long` (RULER, CPython, MRCR, LongProc at 8K-256K, 1 request) | ~2-4 h | tok/s, TTFT and tau at long context; graded afterwards |
+| Scheduler | Batching or admission | `--preset scheduler` (`closed:1..64`), then `--dispatch poisson:RATE/MAX` | ~1 h | Steady-state throughput and tail latency |
+| Cache | Eviction, offload, prefix sharing | `infer-bench record` once, then `--preset cache` (sessions at 0.5-4x capacity) and `--preset pressure` | ~2-4 h | Hit rate, recompute, TTFT per turn, quality under load |
+| Lossy option | Quantization, relaxed acceptance | `infer-bench gate --url BASE --candidate-url CAND --method M --level auto` | 30 min to 2 days | Lossless, passed at a level, rejected or incomplete |
+| Release | Everything | `--preset standard --engine E`, then `infer-bench scorecard RUN --gate GATE` | ~8-12 h | The scorecard, every headline cell badged by accuracy level |
+| RSI loop | Whatever the agent changes | `--preset rsi` (the headline cells on the hidden split), then `infer-bench rsi RUN --gate GATE` | ~1 h | One JSON result: the objective and whether the gates passed |
 
 ```
-sharar-eval infer-bench run --preset drafter --corpus mrcr --context 64k,256k --sampling model-card --seeds 3
-sharar-eval infer-bench run --preset scheduler --corpus recorded:runs/rec/claude-code --dispatch sessions:64/16
-sharar-eval infer-bench grade runs/x --level L2
+sharar-eval infer-bench run --url URL --preset drafter --corpus mrcr --context 64k,256k --sampling model-card --out runs/x
+sharar-eval infer-bench run --url URL --corpus recorded:runs/rec/claude-code --dispatch sessions:2x/16 --out runs/y
+sharar-eval infer-bench grade runs/x
 sharar-eval infer-bench compare runs/main runs/x      # paired speed, tau and quality on the cells both runs have
 ```
 
 ## The scorecard
 
-No single headline number. The scorecard is a fixed table of 8-10 headline cells, for example code at 4K with 1
-request, reasoning at 16K, retrieval at 128K, and agent replay at 2x cache capacity with 16 agents, each with its
-accuracy badge. For an RSI loop the objective is the geometric mean of the headline cells, gated on passing L2: an
+No single headline number. The scorecard is a fixed table of 8-10 headline cells, each with its accuracy badge.
+`evals/workloads/headline_v1.json` holds nine, weight 1 each: code with 1 request, chat at 4, MATH-500 with thinking
+on, CPython at 32K, RULER at 128K, MRCR at 64K, multilingual at 4, agent replay at 2x cache capacity with 16 agents,
+and chat at 64. For an RSI loop the objective is the geometric mean of the headline cells, gated on passing L2: an
 agent cannot win by giving up accuracy or by tuning one corpus.
 
 ## The engine contract
@@ -236,13 +238,26 @@ agent cannot win by giving up accuracy or by tuning one corpus.
 | `ignore_eos` | Fixed-work cells | Yes | Skip those cells |
 | Cache flush | Clean cells | `/flush_cache` | A nonce per cell |
 | `cached_tokens` | Cache metrics | `prompt_tokens_details.cached_tokens` | Infer from TTFT against a cold baseline |
-| `logprobs` | L0 | **No** (not on its OpenAI routes) | Skip L0 |
-| Speculation counters | tau | Server-wide `spec_stats` in `/get_server_info` (diff per cell); per request only on native `/generate` (`spec_accept_length`) | "Not exposed" |
-| Power, memory | tok/J, peak memory | Not an engine feature | A per-platform sampler (`nvidia-smi`, `tegrastats`, `powermetrics`) |
+| `logprobs` | L0 | **No** (not on its OpenAI routes) | `infer-bench l0` says "L0 not exposed" |
+| Speculation counters | tau | Server-wide `spec_stats` in `/get_server_info` (diff per cell); per request only on native `/generate` (`spec_accept_length`) | "Not exposed" (tau None in the cell) |
+| Power, memory | tok/J, peak memory | Not an engine feature | A per-platform sampler (`nvidia-smi`, `tegrastats`, `powermetrics`); on a GB10 `memory.used` is N/A, so memory is the machine's (`/proc/meminfo`) plus the engine's resident set |
 
-Other engines need a registry entry (`evals/workloads/bench_v1.json` already has `openai`, `hibana`, `sglang`,
-`vllm`, `llama.cpp`, `tensorfold`, `strata`) and, for tau, a small adapter pinned to the engine's version. A GGUF
-4-bit build and an NVFP4 build of one model are different models: cross-engine speed is only fair beside each
+`infer-bench check --url URL --engine E` tests each row against a live server and prints the result and the fallback;
+`run` records the cheap subset in run.json. Other engines need a registry entry (`evals/workloads/bench_v1.json`
+already has `openai`, `hibana`, `sglang`, `vllm`, `llama.cpp`, `tensorfold`, `strata`) and, for tau, an adapter pinned
+to the engine's version (`evals/infer_bench/speculation.py`):
+
+| Engine | tau from | Pinned at |
+|---|---|---|
+| Hibana | `/get_server_info` `spec_stats`, diffed around each cell | |
+| vLLM | `/metrics` `vllm:spec_decode_num_{drafts,draft_tokens,accepted_tokens}_total`, diffed; tau = 1 + accepted / drafts | v0.35.0 |
+| SGLang | per request: `return_spec_tokens_details`, the final chunk's `sglext.spec_tokens_details` summed | v1.0.0 |
+| llama.cpp | per request: the final chunk's `timings` (`draft_n`, `draft_n_accepted`, `predicted_n`) | v1.2.0 |
+
+The SGLang, vLLM and llama.cpp adapters are checked against sample payloads only, not yet against live servers.
+Sessions cells read server-wide counters only, so tau there is "not exposed" on SGLang and llama.cpp.
+
+A GGUF 4-bit build and an NVFP4 build of one model are different models: cross-engine speed is only fair beside each
 engine's own accuracy level.
 
 ## What sharar-eval needs
@@ -253,79 +268,102 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| R1 | `infer-bench` command, the spec and its presets | partial | Built: `sharar-eval infer-bench run, grade, compare, record, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler`, `cache`, `L1`, `L2` (`evals/infer_bench/`). Missing: `gate` (escalation), `poisson`; the other speed commands still exist beside it |
-| R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | Built for `infer-bench`: `requests.jsonl` per cell (item id, prompt sha256, request fields, chunk times and sizes, reply, usage, finish) and `run.json` with the spec hash; a rerun resumes. Missing: the baseline cache keyed by spec hash, and the other commands' logs |
+| R1 | `infer-bench` command, the spec and its presets | exists | `sharar-eval infer-bench run, grade, compare, gate, pressure, scorecard, rsi, check, l0, record, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler`, `long`, `cache`, `pressure`, `L1`, `L2`, `L3`, `standard`, `rsi` (`evals/infer_bench/`). The other speed commands still exist beside it ([open questions](#open-questions)) |
+| R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | Built for `infer-bench`: `requests.jsonl` per cell (item id, prompt sha256, request fields, chunk times and sizes, reply, tool calls, usage, finish, the engine's per-request counters) and `run.json` with the spec hash; a rerun resumes. Finished runs are stored by spec hash, engine, version and model (`run --save-baseline`, `--baselines`; default `$HIBANA_RESULTS/infer-bench/baselines`). Missing: the other commands' logs |
 | R3 | Steady-state window with natural stops and slot refill | exists | `infer-bench`'s closed loop and window (`evals/infer_bench/metrics.py`): from every stream decoding to the first stream draining, tokens placed on chunks by their text; also the per-request decode rate. Run on a GB10 (Flash-Next `--fast`): at 4 in flight the steady rate matched 4x the per-request rate on short prompts |
-| R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | partial | `infer-bench`: `closed:N` over every corpus (a flush or a tag per request isolates), `sessions:S/N` over agent corpora. Missing: `poisson` |
-| R5 | Sampling as an argument, recorded in every cell | partial | `infer-bench --sampling` (greedy, or T,top_p,top_k) with a per-item seed and `--seed`; in the spec hash. Missing: `model-card` (the checkpoint's generation config); the other commands keep their hard-coded presets |
-| R6 | Degeneration guard on every speed cell | partial | `infer-bench` flags failed, empty and repetitive replies (zlib ratio under 0.10 on 400+ characters) and marks a cell invalid past 10% flagged. Missing: the checks against a reference run (early stops, long replies, tau far above) |
-| R7 | Spec-hash baseline cache and `infer-bench compare` over speed, tau and quality | partial | `infer-bench compare BASE CAND`: per cell the steady and per-request speed ratios, tau of both, paired quality, pooled right/wrong and a verdict. Missing: finding a baseline by spec hash. Two runs of one configuration on a GB10 read speed ratios of 1.04-1.11 at 40-80 requests a cell: speed claims need repeats or larger cells |
+| R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | exists | `infer-bench`: `closed:N` over every corpus (a flush or a tag per request isolates), `sessions:S/N` and `sessions:Fx/N` over agent corpora, `poisson:RATE[/MAX]` over the others (`openloop.py`): seeded arrivals by spec seed and cell, at most MAX in flight (default 64), the arrival-window tok/s, achieved rate, TTFT and end-to-end p50/p99 from the scheduled arrival, late arrivals. Poisson is not in the `scheduler` preset, since a rate depends on the engine. Poisson run on the mock server only |
+| R5 | Sampling as an argument, recorded in every cell | partial | `infer-bench --sampling` (greedy, T,top_p,top_k or `model-card`) with a per-item seed and `--seed`; in the spec hash. `model-card` reads temperature, top_p, top_k and min_p from the checkpoint's generation_config.json (`--generation-config PATH|DIR|REPO@COMMIT`, else the checkpoint the engine reports: Hibana's and SGLang's `model_path`); the values name the sampling, and run.json records the file's sha256. Missing: `seeds=k`; the other commands keep their hard-coded presets |
+| R6 | Degeneration guard on every speed cell | exists | `infer-bench` flags failed, empty and repetitive replies (zlib ratio under 0.10 on 400+ characters). With `--reference RUN` (same spec hash) a reply is also `early` (under 25% of the reference's tokens, where it ran 64 or more) or `long` (over 4x and 64 more), and a cell with tau over 1.5x the reference's is invalid; past 10% flagged a cell is invalid. `report RUN --reference BASE` reapplies the checks from the logs. Sessions cells are not compared (fixed recorded lengths) |
+| R7 | Spec-hash baseline cache and `infer-bench compare` over speed, tau and quality | exists | `infer-bench compare BASE CAND`: per cell the steady and per-request speed ratios, tau of both, paired quality, pooled right/wrong and a verdict. `compare CAND` and `gate --cand CAND` find the base in the store by the candidate's spec hash (same engine and model; `--base-version` when several). Two runs of one configuration on a GB10 read speed ratios of 1.04-1.11 at 40-80 requests a cell: speed claims need repeats or larger cells |
 
 ### Corpora
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `infer-bench --corpus ruler` times the pinned sets at 8k-128k and keeps what grading needs. Missing: 256K, and grading from the log |
-| C2 | MRCR, graded and timed | missing | Not in sharar-eval or Hibana |
-| C3 | LongProc, graded and timed | missing | Not in sharar-eval or Hibana |
-| C4 | Long-context speed on more than one corpus | partial | `infer-bench --corpus code-long`: CPython slices at 8k-256k with a 1,024-token walkthrough, plus `ruler`. Still missing: MRCR and LongProc (C2, C3) |
-| C5 | Speed with thinking on across corpora | partial | `warm-decode` defaults to thinking on; `bench` sends `enable_thinking: false` |
-| C6 | Multilingual speed cells (MGSM, WMT24++ prompts) | partial | SPEED-Bench's multilingual category only |
-| C7 | SPEED-Bench throughput past 32K | missing | 1K-32K, as SPEED-Bench ships it |
-| C8 | Realistic prefill documents | partial | `bench`'s prefill documents use a 100-word vocabulary, which engines that reuse n-gram rows may prefill faster than prose |
+| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `infer-bench --corpus ruler` times RULER v2's sets at 8k-256k and `grade` scores them from the log. 256k is a 257,024-token set, so the prompt and a 4,096-token answer fit a 262,144-token window. Missing: that set is neither generated nor pinned (`sharar-eval ruler2 prepare --length 257024`, over 10 minutes) |
+| C2 | MRCR, graded and timed | exists | `infer-bench --corpus mrcr`: OpenAI MRCR (openai/mrcr@f4c69fa, 2/4/8 needles) sent as its own multi-turn messages at 8k-256k, about 300 items a context (prompt and answer in (C/2, C] tokens of the pinned tokenizer, needle counts in turn), output capped at 2,048. Graded from the log by MRCR's rule (0 unless the reply starts with the code, else the SequenceMatcher ratio). Run on the mock server only; not yet on a GB10 |
+| C3 | LongProc, graded and timed | partial | `infer-bench --corpus longproc`: PrincetonPLI/LongProc@44680d4's html_to_tsv, path_traversal and tom_tracking in turn at out0.5k / out2k / out8k (500 / 589 / 520 items; caps 1,024 / 4,096 / 12,288), graded from the log by a port of LongProc's evaluators (html_to_tsv matches upstream on 4,854 perturbed replies). Missing: pseudo_to_code (compiles C++), countdown (its checker evals the reply), travel_planning. Run on the mock server only |
+| C4 | Long-context speed on more than one corpus | exists | `code-long` (CPython, 8k-256k, a 1,024-token walkthrough), `ruler` (8k-256k), `mrcr` (8k-256k) and `longproc` (out0.5k-out8k); the `long` preset runs all four at 8k, 32k, 128k and 256k with 1 request (RULER 256K needs its set made first, C1) |
+| C5 | Speed with thinking on across corpora | exists | `infer-bench`: each corpus sets its own thinking (on for math500, capped at 16,384 tokens; off for the rest), `--thinking on|off|server` overrides it for every corpus, and cell.json records it. `bench` still sends `enable_thinking: false`; `warm-decode` defaults to thinking on |
+| C6 | Multilingual speed cells (MGSM, WMT24++ prompts) | exists | `infer-bench --corpus multilingual`: MGSM and WMT24++ prompts in turn, each across its languages, for speed only; `mgsm` and `wmt` (chrF++) are the graded versions |
+| C7 | SPEED-Bench throughput past 32K | partial | `infer-bench`'s `code-long`, `ruler` and `mrcr` time steady-state throughput at closed:N from 32K to 256K. SPEED-Bench's own categories still stop at 32K |
+| C8 | Realistic prefill documents | exists | `infer-bench`'s long prompts are real text (CPython source, RULER haystacks, MRCR conversations) with prompt tokens and TTFT per cell. `bench`'s prefill test, with its 100-word vocabulary, is unchanged |
 
 ### Accuracy
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| Q1 | Levels L1-L3 as named sets with stated power | partial | `infer-bench` presets `L1` (GSM8K 300, HumanEval 164, MGSM 264, RULER 16K/64K 24 each) and `L2` (all of GSM8K, HumanEval and MGSM, RULER 32K/128K 120 each), every item once at 4 in flight; `compare` prints the loss the run can see (the pooled interval's half-width). Missing: MMLU-Pro, GPQA, IFEval and the agentic tasks as infer-bench corpora, and L3 |
-| Q2 | Verdict rules and escalation in sharar-eval | partial | `infer-bench compare`'s verdict: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled difference is below -2.0 points. Missing: the speed floor and the escalation L1 -> L2 -> L3 of Hibana's `lossy_gate.py` |
-| Q3 | L0 distribution distance over HTTP | missing | Hibana's layer 1 runs in-process; Hibana's OpenAI routes have no `logprobs` (a Hibana change too) |
-| Q4 | Required tasks by kind of method | missing | `--battery` is chosen by hand |
-| Q5 | Grading from a log, after the run | partial | `infer-bench grade RUN` scores GSM8K, MGSM, HumanEval and RULER from the logged replies with `sharar-eval run`'s scorers, no server needed. Missing: the other tasks |
-| Q6 | Tool-call correctness inside a level | partial | `tbench-claude-code` and `tbench-opencode` items carry `agent-traffic`'s check |
+| Q1 | Levels L1-L3 as named sets with stated power | partial | `infer-bench` presets `L1` (GSM8K 300, HumanEval 164, MGSM 264, RULER 16K/64K 24 each), `L2` (all of GSM8K, HumanEval and MGSM, MBPP 500, MMLU-Pro 1,400, IFEval 541, RULER 32K/128K 120 each) and `L3` (GPQA 198, RULER 32K/128K 120, every MRCR and LongProc item, MATH-500 500), every item once at 4 in flight (`--requests corpus=all` takes a cell's whole pool). `list` states each level's power at d = 5% (L1 1.6 points over 728 right/wrong items, L2 0.5 over 6,674, L3 1.7 over 698), `compare` at the observed d. Missing: the live agentic tasks; GPQA is gated (`HF_TOKEN`), so without it L3 is incomplete |
+| Q2 | Verdict rules and escalation in sharar-eval | exists | `infer-bench gate` (`gate.py`): lossless (nothing differs and the pooled interval within 1.96 x sqrt(0.05 / n)), passed@Lk, rejected (a cell or the pooled set significantly worse, pooled below -2.0 points, or the geometric-mean speed ratio not above x1.11, `--speed-floor`) or incomplete. `--level auto` escalates L1 -> L2 -> L3 while not rejected and the pooled interval reaches below -1.0 point; each level keeps its run directories, compare.json and gate.json. Run live on the mock server (L1 with `--method kv-cache`, L2); not yet against a real engine |
+| Q3 | L0 distribution distance over HTTP | partial | `infer-bench l0 --url BASE --cand-url CAND` (the 32 short prompts, greedy) or `l0 --runs BASE CAND` (runs made with `--logprobs K`): per domain KL(base||cand) on the base's top K, argmax agreement and where the replies diverge, compared only while the greedy replies agree. Missing: `logprobs` in Hibana (until then "L0 not exposed"), a calibrated floor, a run on real engines |
+| Q4 | Required tasks by kind of method | exists | `gate --method kv-cache|sparse-attention|weight-quant|relaxed-acceptance|other` adds RULER, MRCR, LongProc / MMLU-Pro, GPQA / MATH-500 (thinking on, its corpus's default) to the level run; a corpus without data is skipped with a note and the verdict is incomplete, naming it |
+| Q5 | Grading from a log, after the run | exists | `infer-bench grade RUN` scores GSM8K, MGSM, HumanEval, MBPP, MMLU-Pro, GPQA, IFEval, IFBench, MATH-500 and toolcall right/wrong, and RULER, WMT24++ (chrF++), MRCR and LongProc 0-100, from the logged replies with sharar-eval's scorers, no server needed. The reply only is graded: a reply capped inside its thinking scores wrong |
+| Q6 | Tool-call correctness inside a level | partial | `infer-bench --corpus toolcall`: agentperf-local's 168 turns that end in a tool call, sent with their tools; right when the reply is a well-formed call by `agent-traffic`'s check. Missing: whether it is the right call (the history is off-policy, one `bash` tool), and Claude Code's traffic |
 
 ### KV cache and multi-turn
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| K1 | `infer-bench record`: a recording proxy that writes replayable sessions with tool time and configuration | partial | `infer-bench record proxy` (agent-traffic's proxy) and `record convert`, which groups OpenAI chat requests into conversations by their first two messages and writes an agentperf-format replay with output lengths and tool time. Missing: Anthropic Messages traffic (Claude Code), and the serving configuration in the replay |
+| K1 | `infer-bench record`: a recording proxy that writes replayable sessions with tool time and configuration | exists | `infer-bench record proxy` (agent-traffic's proxy, which writes serving.json: upstream, `/v1/models` and with `--engine` the engine's self-description) and `record convert`, which reads OpenAI chat and Anthropic Messages (Claude Code: text, tool_use and tool_result as chat messages and tool calls), groups requests into conversations by their first two messages and writes an agentperf-format replay with output lengths, tool time, serving configuration and models. Anthropic conversion tested on a synthetic recording only; it drops thinking and image blocks |
 | K2 | Replay of recorded sessions and open SWE trajectories at scale | partial | `infer-bench --corpus agent` (agentperf-local, 8 tasks, 168 turns) or `recorded:<dir>` at `sessions:S/N` (agent_replay's steady state, recorded output lengths). Missing: open SWE trajectories converted, and longer sessions |
-| K3 | Working-set sweep against cache capacity | partial | The `cache` preset runs sessions:8/8, 32/8 and 64/8 and each cell reports its open context (p50); S is sized by hand. On Flash-Next 16 open sessions (about 289K tokens open) still read 91% from cache: its cache needs far more sessions to be pressed |
-| K4 | Cache report: hit rate, recompute, TTFT per turn p50 and p99 | partial | `infer-bench` sessions cells report the cached share, TTFT p50 and p99 and the open context. Missing: tokens recomputed, per-turn curves |
-| K5 | Correctness under pressure, paired | missing | `identity` checks exact output between two servers, which Hibana does not guarantee under load |
+| K3 | Working-set sweep against cache capacity | partial | `sessions:Fx/N` sizes S as F x the KV capacity over the replay's mean open context per conversation (at least N); the capacity is `--cache-tokens`, else SGLang's `max_total_num_tokens` or Hibana's `kv_pages`, and cell.json records S, the capacity and the mean. The `cache` preset is sessions 0.5x/1x/2x/4x at 8 in flight. Missing: Hibana's mamba state slots and SSD tier in the capacity; a run on a GB10. On Flash-Next 16 open sessions (about 289K tokens open) still read 91% from cache |
+| K4 | Cache report: hit rate, recompute, TTFT per turn p50 and p99 | exists | `infer-bench` sessions cells report the cached share, open context, tokens recomputed (the conversation's previous prompt, capped at this one, minus cached tokens) and TTFT p50/p99 and cached share by turn bucket (0, 1-3, 4-7, 8-15, 16-31, 32+); `report` prints them per cell |
+| K5 | Correctness under pressure, paired | partial | `infer-bench pressure RUN [LOADED]` pairs each graded cell under load (closed:N > 1, poisson) item by item with the closed:1 cell of the same corpus, with compare's verdict; the `pressure` preset runs GSM8K 300 and HumanEval 164 at 1 and 64 in flight. Missing: graded sessions (the replay has no graders) |
 
 ### Speculation, hardware, engines
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| E1 | tau in every cell | partial | `infer-bench`, `warm-decode` and `long-context` diff Hibana's `spec_stats` per cell or burst; `bench`, `suite` and `agent-replay` do not |
-| E2 | tau adapters for SGLang, vLLM, llama.cpp | missing | |
-| E3 | Power and memory samplers | missing | |
-| E4 | More pre-flight checks: seed honoured, `logprobs`, prompt tokens against the pinned tokenizer, speculation counters, `cached_tokens` | partial | `check` has eight checks (thinking off, stream usage, `max_tokens`, `ignore_eos`, sampling parameters, three tool-call checks) |
+| E1 | tau in every cell | exists | `infer-bench` reports tau in closed, poisson and sessions cells through `--engine`'s adapter (`speculation.py`); sessions cells read server-wide counters, so SGLang and llama.cpp say "not exposed" there. `bench`, `suite` and `agent-replay` do not report tau |
+| E2 | tau adapters for SGLang, vLLM, llama.cpp | partial | Hibana (`spec_stats`), vLLM v0.35.0 (`/metrics` counters), SGLang v1.0.0 (per-request `sglext`), llama.cpp v1.2.0 (per-request `timings`), in one shape: proposed, accepted, emitted, rounds. Missing: a check against live servers (tested on sample payloads) |
+| E3 | Power and memory samplers | partial | `--measure power,memory` (left out of the spec hash) and `--engine-pid`: nvidia-smi, tegrastats or powermetrics every 200 ms; per cell power_w_mean, energy_j, tok_per_j, peak memory and the engine's peak RSS. On a GB10 `power.draw` is the GPU only and memory falls back to the whole machine. Missing: a run on a loaded GB10, memory on macOS, multi-GPU sums |
+| E4 | More pre-flight checks: seed honoured, `logprobs`, prompt tokens against the pinned tokenizer, speculation counters, `cached_tokens` | exists | `infer-bench check --url URL --engine E`: stream usage, thinking off and on, seed honoured, `ignore_eos`, cache flush, `cached_tokens`, `logprobs`, speculation counters and prompt tokens against the pinned tokenizer, each with its fallback; `run` records the cheap subset in run.json (`contract`) |
 | E5 | Engine registry | exists | `bench_v1.json` |
 
 ### Scorecard and RSI
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| S1 | Scorecard with headline cells and accuracy badges | missing | |
-| S2 | Hidden split, rotated per release | missing | Workloads are pinned and public |
-| S3 | RSI objective: one JSON result, gated | missing | |
-| S4 | Versioned suite | exists | `bench_v1.json`, `efficiency_v1.json`, `h2h_v1.json`; a change makes a new version |
+| S1 | Scorecard with headline cells and accuracy badges | exists | `--preset standard` runs the nine headline cells of `evals/workloads/headline_v1.json`; `infer-bench scorecard RUN --gate G` prints per cell steady and per-request tok/s, tau, TTFT p50 and a badge: @L1-@L3 from a gate (gate.json of `infer-bench gate`, for the run's engine version and model), not graded, INVALID or not run. Run end to end on the mock server only; the cells and their weights are still [open](#open-questions) |
+| S2 | Hidden split, rotated per release | exists | Spec field `split` (public, hidden): HMAC-SHA256 of the item id with `HIBANA_INFER_BENCH_HIDDEN_KEY` (or `_KEY_FILE`) hides 20% of every corpus's pool, at least one item, the agent tasks included; the key's fingerprint is in the spec hash and run.json. Public leaves the hidden share out; hidden refuses without the key; a new key per release rotates it. Without a key public sends every item. The pools are public, so whoever can compute the public split can infer the hidden one: the improving agent never gets the key |
+| S3 | RSI objective: one JSON result, gated | exists | `--preset rsi` and `infer-bench rsi RUN --gate G [--baseline B]`: RUN/rsi.json, the weighted geometric mean of headline steady tok/s or of ratios to a same-spec baseline; null with reasons unless every headline cell is valid, the run is hidden and the gate passed at L2 or L3 |
+| S4 | Versioned suite | exists | `bench_v1.json`, `efficiency_v1.json`, `h2h_v1.json`, `headline_v1.json`; a change makes a new version |
 
 ## Using what is built
 
 ```
-sharar-eval infer-bench list                                                     # presets and corpora
+sharar-eval infer-bench list                                                     # presets with their power, corpora
+sharar-eval infer-bench check --url URL --engine hibana                          # the engine contract
 sharar-eval infer-bench run --url URL --preset speed --engine hibana --engine-version V --out runs/ib/speed
-sharar-eval infer-bench run --url URL --preset L1 --engine hibana --engine-version V --out runs/ib/l1-cand
+sharar-eval infer-bench run --url URL --preset speed --reference runs/ib/main --out runs/ib/x   # guard against main
+sharar-eval infer-bench run --url URL --preset smoke --measure power,memory --engine-pid PID --out runs/ib/p
+sharar-eval infer-bench run --url URL --preset speed --sampling model-card [--generation-config REPO@COMMIT] --out runs/ib/mc
+sharar-eval infer-bench run --url URL --corpus chat,gsm8k --dispatch poisson:2,poisson:8/32 --out runs/ib/open
+sharar-eval infer-bench run --url URL --preset long --engine hibana --engine-version V --out runs/ib/long
+sharar-eval infer-bench run --url URL --preset L1 --engine hibana --engine-version V --save-baseline --out runs/ib/l1-base
 sharar-eval infer-bench grade runs/ib/l1-cand                                    # no server needed
 sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand                  # speed, tau, paired quality, verdict
-sharar-eval agent-traffic proxy --port 31100 --upstream URL --out rec/           # point an agent at :31100
-sharar-eval infer-bench record convert rec/ --out replay/
-sharar-eval infer-bench run --url URL --corpus recorded:replay/ --dispatch sessions:32/8 --out runs/ib/cache
+sharar-eval infer-bench compare runs/ib/l1-cand                                  # the base from the store by spec hash
+sharar-eval infer-bench gate --url BASE --candidate-url CAND --engine hibana --base-version V --cand-version V2 \
+    --method kv-cache --level auto --out runs/ib/gate                            # lossless, passed@Lk, rejected, incomplete
+sharar-eval infer-bench gate --base runs/ib/l1-base --cand runs/ib/l1-cand --level L1 --out runs/ib/gate-l1
+sharar-eval infer-bench l0 --url BASE --cand-url CAND                            # needs logprobs on both
+sharar-eval infer-bench run --url URL --preset pressure --out runs/ib/p && sharar-eval infer-bench pressure runs/ib/p
+sharar-eval agent-traffic proxy --port 31100 --upstream URL --out rec/ [--engine hibana]   # point an agent at :31100
+sharar-eval infer-bench record convert rec/ --out replay/                         # OpenAI chat or Anthropic Messages
+sharar-eval infer-bench run --url URL --corpus recorded:replay/ --dispatch sessions:2x/8 [--cache-tokens N] --out runs/ib/cache
+sharar-eval infer-bench report runs/ib/cache                                     # with the per-turn cache lines
+sharar-eval infer-bench run --url URL --preset standard --engine hibana --engine-version V --out runs/ib/std
+sharar-eval infer-bench scorecard runs/ib/std --gate runs/ib/gate
+HIBANA_INFER_BENCH_HIDDEN_KEY=... sharar-eval infer-bench run --url URL --preset rsi --engine-version V --out runs/ib/rsi
+sharar-eval infer-bench rsi runs/ib/rsi --gate runs/ib/gate [--baseline runs/ib/rsi-main]
 ```
+
+These commands have run end to end against `evals/mock_server.py` (no GPU), except that the `speed` and `long`
+presets ran only as their corpora inside other runs (smoke, the gate's levels, standard) and model-card only from a
+local file: the mock's replies are not answers, so that checks the plumbing only. `--preset long` stops at RULER
+256K until `sharar-eval ruler2 prepare --length 257024` has made its set. Nothing added since the speed preset has run
+on a GB10 yet.
 
 Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
 
@@ -339,18 +377,21 @@ Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
 ## Order of work
 
 1. **Speed preset** (R1-R6, C1, C4, C5, E1 for Hibana): the runner, the log, the steady-state window, the guard,
-   tau, and corpora to 256K including RULER prompts. *Built; run on a GB10.*
-2. **Grading from the log and the levels** (Q1, Q2, Q4, Q5): L1-L3 with power and verdicts. *L1, L2, grade and
-   compare built; L3, escalation and the hard tasks remain.*
-3. **Record and cache preset** (K1-K5). *Record, convert, sessions dispatch and the cache preset built; K5 and
-   Anthropic traffic remain.*
-4. **Long-context corpora** (C2, C3) and L3.
-5. **Scorecard and RSI** (S1-S3), then **other engines** (E2-E4) and **power** (E3).
+   tau, and corpora to 256K including RULER prompts. *Built; run on a GB10. Poisson, model-card sampling and the
+   reference guard built since, on the mock server only.*
+2. **Grading from the log and the levels** (Q1, Q2, Q4, Q5): L1-L3 with power and verdicts. *Built: L1-L3, grade
+   for every graded corpus, compare, gate with escalation and required tasks, the baseline store. Remains: live
+   agentic tasks in L3, GPQA's gated download, a gate run on a GB10.*
+3. **Record and cache preset** (K1-K5). *Built, Anthropic traffic and capacity-relative sessions included. Remains:
+   graded sessions for K5, open SWE trajectories (K2), a sweep on a GB10.*
+4. **Long-context corpora** (C2, C3) and L3. *MRCR and three of LongProc's six tasks built; RULER 256K not generated.*
+5. **Scorecard and RSI** (S1-S3), then **other engines** (E2-E4) and **power** (E3). *Built; the adapters unchecked
+   against live SGLang, vLLM and llama.cpp; `logprobs` missing in Hibana for L0.*
 
 ## Open questions
 
 - Which open SWE trajectory sets, and are their licenses usable?
-- The headline cells: which 8-10, and their weights in the RSI objective.
-- How the hidden split is kept and rotated, and who can run it.
+- The headline cells: which 8-10, and their weights in the RSI objective (headline_v1 is a first pick, weight 1 each).
+- Who holds the hidden key and runs the hidden split (the split itself is keyed and rotates with the key).
 - Whether L0 waits for `logprobs` in Hibana or uses native `/generate` first.
 - Whether the existing speed commands are retired once `infer-bench` covers them, or kept as versioned protocols.
