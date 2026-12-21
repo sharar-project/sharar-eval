@@ -253,13 +253,13 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| R1 | `infer-bench` command, the spec and its presets | partial | Built: `sharar-eval infer-bench run, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler` (`evals/infer_bench/`). Missing: `grade`, `gate`, `record`, `compare`; the other speed commands still exist beside it |
+| R1 | `infer-bench` command, the spec and its presets | partial | Built: `sharar-eval infer-bench run, grade, compare, record, report, list`, the spec and its hash, presets `smoke`, `speed`, `drafter`, `scheduler`, `cache`, `L1`, `L2` (`evals/infer_bench/`). Missing: `gate` (escalation), `poisson`; the other speed commands still exist beside it |
 | R2 | One log format for every run (request, chunks with arrival times, usage, speculation counters), named by the spec's hash | partial | Built for `infer-bench`: `requests.jsonl` per cell (item id, prompt sha256, request fields, chunk times and sizes, reply, usage, finish) and `run.json` with the spec hash; a rerun resumes. Missing: the baseline cache keyed by spec hash, and the other commands' logs |
-| R3 | Steady-state window with natural stops and slot refill | exists | `infer-bench`'s closed loop and window (`evals/infer_bench/metrics.py`): from every stream decoding to the first stream draining, tokens placed on chunks by their text; also the per-request decode rate. Unmeasured on a GB10 so far |
-| R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | partial | Isolation by flush or nonce (`bench`); closed loops (`aggregated-decode`, `h2h`); sessions only in `agent-replay`; mixed arrival only in `local`'s manifest |
+| R3 | Steady-state window with natural stops and slot refill | exists | `infer-bench`'s closed loop and window (`evals/infer_bench/metrics.py`): from every stream decoding to the first stream draining, tokens placed on chunks by their text; also the per-request decode rate. Run on a GB10 (Flash-Next `--fast`): at 4 in flight the steady rate matched 4x the per-request rate on short prompts |
+| R4 | Dispatch: `isolated`, `closed`, `sessions`, `poisson` over any corpus | partial | `infer-bench`: `closed:N` over every corpus (a flush or a tag per request isolates), `sessions:S/N` over agent corpora. Missing: `poisson` |
 | R5 | Sampling as an argument, recorded in every cell | partial | `infer-bench --sampling` (greedy, or T,top_p,top_k) with a per-item seed and `--seed`; in the spec hash. Missing: `model-card` (the checkpoint's generation config); the other commands keep their hard-coded presets |
 | R6 | Degeneration guard on every speed cell | partial | `infer-bench` flags failed, empty and repetitive replies (zlib ratio under 0.10 on 400+ characters) and marks a cell invalid past 10% flagged. Missing: the checks against a reference run (early stops, long replies, tau far above) |
-| R7 | Spec-hash baseline cache and `infer-bench compare` over speed, tau and quality | partial | `compare` pairs quality; `bench report` and `efficiency report` print speed ratios; Hibana's `lossy_gate.py` caches baselines by name |
+| R7 | Spec-hash baseline cache and `infer-bench compare` over speed, tau and quality | partial | `infer-bench compare BASE CAND`: per cell the steady and per-request speed ratios, tau of both, paired quality, pooled right/wrong and a verdict. Missing: finding a baseline by spec hash. Two runs of one configuration on a GB10 read speed ratios of 1.04-1.11 at 40-80 requests a cell: speed claims need repeats or larger cells |
 
 ### Corpora
 
@@ -278,21 +278,21 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| Q1 | Levels L1-L3 as named sets with stated power | partial | Suites `quick`, `full`, `hard`, `long`, `agentic` exist; no power statement; L2 as defined here mixes `full` and `hard` |
-| Q2 | Verdict rules and escalation in sharar-eval | partial | Paired `compare` (McNemar, bootstrap) exists; the verdict, the speed floor and escalation live in Hibana's `tools/lossy_gate.py` |
+| Q1 | Levels L1-L3 as named sets with stated power | partial | `infer-bench` presets `L1` (GSM8K 300, HumanEval 164, MGSM 264, RULER 16K/64K 24 each) and `L2` (all of GSM8K, HumanEval and MGSM, RULER 32K/128K 120 each), every item once at 4 in flight; `compare` prints the loss the run can see (the pooled interval's half-width). Missing: MMLU-Pro, GPQA, IFEval and the agentic tasks as infer-bench corpora, and L3 |
+| Q2 | Verdict rules and escalation in sharar-eval | partial | `infer-bench compare`'s verdict: worse when a cell is significantly worse (p < 0.05, more losses than wins) or the pooled difference is below -2.0 points. Missing: the speed floor and the escalation L1 -> L2 -> L3 of Hibana's `lossy_gate.py` |
 | Q3 | L0 distribution distance over HTTP | missing | Hibana's layer 1 runs in-process; Hibana's OpenAI routes have no `logprobs` (a Hibana change too) |
 | Q4 | Required tasks by kind of method | missing | `--battery` is chosen by hand |
-| Q5 | Grading from a log, after the run | partial | Graders exist per task, but `run` grades as it goes |
+| Q5 | Grading from a log, after the run | partial | `infer-bench grade RUN` scores GSM8K, MGSM, HumanEval and RULER from the logged replies with `sharar-eval run`'s scorers, no server needed. Missing: the other tasks |
 | Q6 | Tool-call correctness inside a level | partial | `tbench-claude-code` and `tbench-opencode` items carry `agent-traffic`'s check |
 
 ### KV cache and multi-turn
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| K1 | `infer-bench record`: a recording proxy that writes replayable sessions with tool time and configuration | partial | `agent-traffic proxy` records raw request and response bytes; nothing converts them into a replay |
-| K2 | Replay of recorded sessions and open SWE trajectories at scale | partial | `agent-replay`: 8 tasks, 168 turns, up to ~56K, `ignore_eos` with recorded lengths |
-| K3 | Working-set sweep against cache capacity | missing | `agent-replay --sessions` lets contexts outgrow the cache, with no sizing by capacity |
-| K4 | Cache report: hit rate, recompute, TTFT per turn p50 and p99 | partial | `cached_tokens` is read (`warm-decode` hit floor, `bench` cached share, `agent-replay` cache share) |
+| K1 | `infer-bench record`: a recording proxy that writes replayable sessions with tool time and configuration | partial | `infer-bench record proxy` (agent-traffic's proxy) and `record convert`, which groups OpenAI chat requests into conversations by their first two messages and writes an agentperf-format replay with output lengths and tool time. Missing: Anthropic Messages traffic (Claude Code), and the serving configuration in the replay |
+| K2 | Replay of recorded sessions and open SWE trajectories at scale | partial | `infer-bench --corpus agent` (agentperf-local, 8 tasks, 168 turns) or `recorded:<dir>` at `sessions:S/N` (agent_replay's steady state, recorded output lengths). Missing: open SWE trajectories converted, and longer sessions |
+| K3 | Working-set sweep against cache capacity | partial | The `cache` preset runs sessions:8/8, 32/8 and 64/8 and each cell reports its open context (p50); S is sized by hand. On Flash-Next 16 open sessions (about 289K tokens open) still read 91% from cache: its cache needs far more sessions to be pressed |
+| K4 | Cache report: hit rate, recompute, TTFT per turn p50 and p99 | partial | `infer-bench` sessions cells report the cached share, TTFT p50 and p99 and the open context. Missing: tokens recomputed, per-turn curves |
 | K5 | Correctness under pressure, paired | missing | `identity` checks exact output between two servers, which Hibana does not guarantee under load |
 
 ### Speculation, hardware, engines
@@ -314,12 +314,36 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 | S3 | RSI objective: one JSON result, gated | missing | |
 | S4 | Versioned suite | exists | `bench_v1.json`, `efficiency_v1.json`, `h2h_v1.json`; a change makes a new version |
 
+## Using what is built
+
+```
+sharar-eval infer-bench list                                                     # presets and corpora
+sharar-eval infer-bench run --url URL --preset speed --engine hibana --engine-version V --out runs/ib/speed
+sharar-eval infer-bench run --url URL --preset L1 --engine hibana --engine-version V --out runs/ib/l1-cand
+sharar-eval infer-bench grade runs/ib/l1-cand                                    # no server needed
+sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand                  # speed, tau, paired quality, verdict
+sharar-eval agent-traffic proxy --port 31100 --upstream URL --out rec/           # point an agent at :31100
+sharar-eval infer-bench record convert rec/ --out replay/
+sharar-eval infer-bench run --url URL --corpus recorded:replay/ --dispatch sessions:32/8 --out runs/ib/cache
+```
+
+Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
+
+- tau depends on the corpus: 6.8 on the code prompts, 3.9 on chat, 9.1 on RULER at 8K, 5.1 on CPython at 128K.
+- Short answers at long context mislead: RULER at 128K answers in a few tokens, so its steady rate is
+  prefill (about 2 tok/s) while a request decodes at 98 tok/s; at 4 in flight, 128K prefills cut a request's decode
+  to 3.5 tok/s.
+- The same configuration twice gives speed ratios of 1.04-1.11 at 40-80 requests a cell, and a few graded items flip
+  (batch invariance): read speed with repeats and quality only paired.
+
 ## Order of work
 
 1. **Speed preset** (R1-R6, C1, C4, C5, E1 for Hibana): the runner, the log, the steady-state window, the guard,
-   tau, and corpora to 256K including RULER prompts.
-2. **Grading from the log and the levels** (Q1, Q2, Q4, Q5): L1-L3 with power and verdicts.
-3. **Record and cache preset** (K1-K5).
+   tau, and corpora to 256K including RULER prompts. *Built; run on a GB10.*
+2. **Grading from the log and the levels** (Q1, Q2, Q4, Q5): L1-L3 with power and verdicts. *L1, L2, grade and
+   compare built; L3, escalation and the hard tasks remain.*
+3. **Record and cache preset** (K1-K5). *Record, convert, sessions dispatch and the cache preset built; K5 and
+   Anthropic traffic remain.*
 4. **Long-context corpora** (C2, C3) and L3.
 5. **Scorecard and RSI** (S1-S3), then **other engines** (E2-E4) and **power** (E3).
 

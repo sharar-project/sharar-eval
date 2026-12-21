@@ -25,7 +25,10 @@ class Spec:
     requests_per_stream: int = 4  # a cell at N in flight sends max(min_requests, N x this), so the queue outlasts ramp-up
     min_requests: int = 8
     max_tokens: int | None = None  # replaces every corpus's own cap
+    requests: dict = field(default_factory=dict)  # corpus (or "*") -> requests per cell, replacing the rule above
     extra: dict = field(default_factory=dict)  # sent with every request (an engine's own fields)
+    duration: int | None = None  # sessions cells: seconds of turns (default 300)
+    tool_time: bool = False  # sessions cells: wait each turn's recorded tool time before the conversation's next turn
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -43,7 +46,18 @@ PRESETS = {
     "drafter": {"corpus": ("code", "math", "ruler", "code-long"), "context": ("8k", "16k", "32k", "64k", "128k"),
                 "dispatch": ("closed:1",)},
     "scheduler": {"corpus": ("chat", "code", "math"), "dispatch": ("closed:1", "closed:4", "closed:16", "closed:64")},
+    "cache": {"corpus": ("agent",), "dispatch": ("sessions:8/8", "sessions:32/8", "sessions:64/8"), "duration": 300},
+    # Accuracy levels (docs/infer-bench.md#accuracy-levels): every item once at 4 in flight, graded after the run.
+    "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),
+           "requests": {"gsm8k": 300, "humaneval": 164, "mgsm": 264, "ruler": 24}},
+    "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("32k", "128k"), "dispatch": ("closed:4",),
+           "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "ruler": 120}},
 }
+
+
+def requests(spec: "Spec", corpus: str, n: int) -> int:
+    """Requests in a cell: the spec's count for the corpus, else max(min_requests, N x requests_per_stream)."""
+    return spec.requests.get(corpus) or spec.requests.get("*") or max(spec.min_requests, n * spec.requests_per_stream)
 
 
 def build(preset: str | None, **overrides) -> Spec:
@@ -55,7 +69,11 @@ def build(preset: str | None, **overrides) -> Spec:
         if key in base:
             base[key] = tuple(base[key])
     for d in base.get("dispatch", ()):
-        concurrency(d)
+        if d.startswith("sessions:"):
+            from evals.infer_bench import sessions
+            sessions.parse(d)
+        else:
+            concurrency(d)
     sampling(base.get("sampling", "greedy"))
     return Spec(**base)
 
@@ -64,7 +82,7 @@ def concurrency(dispatch: str) -> int:
     """N of `closed:N`: N requests in flight, a finished one's slot refilled at once from the queue."""
     kind, _, n = dispatch.partition(":")
     if kind != "closed" or not n.isdigit() or int(n) < 1:
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N (sessions and poisson are not built yet)")
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N or sessions:S/N (poisson is not built yet)")
     return int(n)
 
 

@@ -6,6 +6,8 @@ cell or across runs.
 - ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
   tasks interleaved, at 8k / 16k / 32k / 64k / 128k. Answers are short, so these cells are mostly prefill and the
   start of decode; each item keeps what grading needs.
+- gsm8k, mgsm, humaneval: graded short corpora, the prompts and caps of evals/accuracy_eval.py (`sharar-eval run`'s
+  tasks), items in file order (MGSM: the languages in turn), each request carrying what `infer-bench grade` needs.
 - code-long: CPython source from the pinned needle corpus (evals/long_context.py) cut to the context, then a request
   to walk through it, capped at 1,024 tokens: long decode at long context on real code.
 """
@@ -17,6 +19,7 @@ from functools import lru_cache
 from evals.speed import decode
 
 SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
+GRADED = ("gsm8k", "mgsm", "humaneval")
 LONG = ("ruler", "code-long")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
 RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k")
@@ -26,12 +29,12 @@ WALKTHROUGH_TOKENS = 1024
 
 
 def known(corpus: str) -> bool:
-    return corpus in SHORT or corpus in LONG
+    return corpus in SHORT or corpus in GRADED or corpus in LONG
 
 
 def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
     """The cells' contexts for a corpus: "short" for a short corpus, else the wanted ones it supports."""
-    if corpus in SHORT:
+    if corpus in SHORT or corpus in GRADED:
         return ["short"]
     supported = RULER_CONTEXTS if corpus == "ruler" else tuple(CONTEXTS)
     return [c for c in wanted if c in supported]
@@ -43,12 +46,17 @@ def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
         prompts, cap = SHORT[corpus]
         return [{"id": f"{corpus}:{k % len(prompts)}", "content": f"[request {tag}-{k}] {prompts[k % len(prompts)]}",
                  "max_tokens": cap} for k in range(n)]
+    if corpus in GRADED:
+        rows = graded_rows(corpus)
+        return [{**rows[k % len(rows)], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['content']}"}
+                for k in range(n)]
     if corpus == "ruler":
         rows = ruler_rows(CONTEXTS[context])
         from evals import ruler2
         return [{"id": rows[k % len(rows)]["id"], "content": f"[request {tag}-{k}] {rows[k % len(rows)]['question']}",
                  "max_tokens": ruler2.MAX_TOKENS, "grade": {"kind": "ruler2", "match": rows[k % len(rows)]["match"],
-                                                            "expected": rows[k % len(rows)]["expected"]}}
+                                                            "expected": rows[k % len(rows)]["expected"],
+                                                            "group": rows[k % len(rows)]["group"]}}
                 for k in range(n)]
     if corpus == "code-long":
         slices = code_slices(CONTEXTS[context] - WALKTHROUGH_TOKENS - 64)
@@ -58,12 +66,35 @@ def items(corpus: str, context: str, n: int, tag: str) -> list[dict]:
 
 
 @lru_cache(maxsize=None)
+def graded_rows(corpus: str) -> list[dict]:
+    from evals import accuracy_eval as acc
+    cap = acc.TASKS[corpus][1]
+    missing = [f for f in acc.TASKS[corpus][0] if not (acc.ROOT / f).exists()]
+    if missing:
+        raise SystemExit(f"infer-bench: {missing[0]} is missing; run `sharar-eval datasets fetch`")
+    if corpus == "gsm8k":
+        return [{"id": f"gsm8k:{i}", "content": it["question"] + acc.GSM_SUFFIX, "max_tokens": cap,
+                 "grade": {"kind": "number", "gold": acc.gsm_gold(it["answer"])}} for i, it in enumerate(acc.load("gsm8k"))]
+    if corpus == "mgsm":
+        by_lang: dict[str, list[dict]] = {}
+        for it in acc.mgsm_items():
+            by_lang.setdefault(it["lang"], []).append(it)
+        rows = [by_lang[lang][i] for i in range(max(map(len, by_lang.values()))) for lang in acc.MGSM_LANGS
+                if i < len(by_lang[lang])]  # the languages in turn: any prefix covers them evenly
+        return [{"id": f"mgsm:{it['lang']}:{it['index']}", "content": it["question"] + acc.MGSM_SUFFIX, "max_tokens": cap,
+                 "grade": {"kind": "number", "gold": it["answer"], "group": it["lang"]}} for it in rows]
+    return [{"id": it["task_id"], "content": acc.HE_PREFIX + it["prompt"], "max_tokens": cap,
+             "grade": {"kind": "humaneval", "prompt": it["prompt"], "test": it["test"], "entry_point": it["entry_point"]}}
+            for it in acc.load("humaneval")]
+
+
+@lru_cache(maxsize=None)
 def ruler_rows(length: int) -> list[dict]:
     from evals import ruler2
     path = ruler2.DATA / f"ruler2-{length}.jsonl"
     if not path.exists():
         raise SystemExit(f"infer-bench: {path} is missing; run `sharar-eval ruler2 prepare --length {length}`")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]  # not splitlines: the text holds U+2028
 
 
 @lru_cache(maxsize=None)

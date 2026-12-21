@@ -4,6 +4,9 @@
     sharar-eval infer-bench run --url URL --preset speed --corpus code,ruler --context 32k --dispatch closed:1,closed:8 \
         --sampling 1.0,0.95,20 --thinking on --engine hibana --engine-version "main@abc1234 fast" --out runs/ib/x
     sharar-eval infer-bench report runs/ib/x [runs/ib/base]
+    sharar-eval infer-bench run --url URL --preset L1 --out runs/ib/l1-cand      # graded corpora, every item once
+    sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
+    sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict
     sharar-eval infer-bench list
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -25,7 +28,7 @@ import time
 from pathlib import Path
 
 from evals import bench, efficiency, suite
-from evals.infer_bench import client, corpora, metrics
+from evals.infer_bench import client, corpora, metrics, sessions
 from evals.infer_bench import spec as specs
 
 WARMUP = "Say hello in one short sentence."
@@ -35,18 +38,33 @@ def csv(text: str) -> tuple[str, ...]:
     return tuple(x.strip() for x in text.split(",") if x.strip())
 
 
+def counts(text: str) -> dict:
+    """"300" (every corpus) or "gsm8k=300,ruler=24"."""
+    if text.isdigit():
+        return {"*": int(text)}
+    return {k: int(v) for k, v in (x.split("=") for x in csv(text))}
+
+
 def cells(spec: specs.Spec) -> list[tuple[str, str, str]]:
     out = []
     for corpus in spec.corpus:
+        if sessions.is_session_corpus(corpus):
+            out += [(corpus, "replay", d) for d in spec.dispatch if d.startswith("sessions:")]
+            continue
         if not corpora.known(corpus):
-            raise SystemExit(f"infer-bench: unknown corpus {corpus!r} (known: {', '.join([*corpora.SHORT, *corpora.LONG])})")
+            raise SystemExit(f"infer-bench: unknown corpus {corpus!r} (known: {', '.join([*corpora.SHORT, *corpora.GRADED, *corpora.LONG])})")
         for context in corpora.contexts(corpus, spec.context):
-            out += [(corpus, context, d) for d in spec.dispatch]
+            out += [(corpus, context, d) for d in spec.dispatch if not d.startswith("sessions:")]
+    if not out:
+        raise SystemExit("infer-bench: no cells: sessions dispatch takes the agent corpora (agent, recorded:<dir>), "
+                         "closed:N the others")
     return out
 
 
 def cell_name(corpus: str, context: str, dispatch: str) -> str:
-    return f"{corpus}-{context}-{dispatch.replace(':', '')}"
+    if corpus.startswith("recorded:"):
+        corpus = "recorded-" + Path(corpus.split(":", 1)[1]).name
+    return f"{corpus}-{context}-{dispatch.replace(':', '').replace('/', 'x')}"
 
 
 def item_seed(spec: specs.Spec, item_id: str) -> int:
@@ -86,8 +104,14 @@ def closed_loop(url: str, key: str | None, bodies: list[dict], n: int) -> list[d
 
 
 def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context: str, dispatch: str, cell: Path) -> dict:
+    if dispatch.startswith("sessions:"):
+        bench.flush(args.url, args.engine)
+        summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch,
+                   **sessions.run_cell(args.url, model, spec, corpus, dispatch, cell, f"{tag}-{cell.name}")}
+        (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
+        return summary
     n = specs.concurrency(dispatch)
-    count = max(spec.min_requests, n * spec.requests_per_stream)
+    count = specs.requests(spec, corpus, n)
     items = corpora.items(corpus, context, count, f"{tag}-{cell.name}")
     bodies = [body(spec, model, it) for it in items]
     bench.flush(args.url, args.engine)
@@ -114,7 +138,9 @@ def run(args) -> int:
     spec = specs.build(args.preset, corpus=args.corpus, context=args.context, dispatch=args.dispatch,
                        sampling=args.sampling, seed=args.seed, thinking=args.thinking, max_tokens=args.max_tokens,
                        requests_per_stream=args.requests_per_stream, min_requests=args.min_requests,
-                       extra=json.loads(args.extra) if args.extra else None)
+                       requests=counts(args.requests) if args.requests else None,
+                       extra=json.loads(args.extra) if args.extra else None, duration=args.duration,
+                       tool_time=True if args.tool_time else None)
     if args.engine not in bench.SUITE["engines"]:
         raise SystemExit(f"infer-bench: unknown engine {args.engine!r} (known: {', '.join(bench.SUITE['engines'])})")
     plan = cells(spec)
@@ -182,6 +208,53 @@ def report(args) -> int:
     return 0
 
 
+def grade_cmd(args) -> int:
+    from evals.infer_bench import grade
+    grades = grade.grade_run(Path(args.run), force=args.force)
+    if not grades:
+        print(f"{args.run}: no graded cells (graded corpora: {', '.join([*corpora.GRADED, 'ruler'])})")
+    for name, g in grades.items():
+        groups = "  ".join(f"{k} {v:.1f}" for k, v in g["by_group"].items())
+        print(f"{name:<28} n={g['n']:<5} {g['mean']:6.2f}{'%' if g['kind'] == 'binary' else ''}  {groups}")
+    return 0
+
+
+def compare_cmd(args) -> int:
+    from evals.infer_bench import grade
+    r = grade.compare(Path(args.base), Path(args.cand))
+    if args.json:
+        Path(args.json).write_text(json.dumps(r, indent=1) + "\n")
+    print(f"base {r['base']}\ncand {r['cand']}" + ("" if r["same_spec"] else "\n(different specs: speed only, no pairing)"))
+    print(f"{'cell':<28} {'steady':>7} {'request':>7} {'tau base':>8} {'tau cand':>8}  quality (cand - base, points)")
+    for c in r["cells"]:
+        q = c.get("quality")
+        qs = (f"{q['base'] * (100 if q['kind'] == 'binary' else 1):.1f} -> {q['cand'] * (100 if q['kind'] == 'binary' else 1):.1f}"
+              f"  {q['delta']:+.2f} [{q['ci95'][0]:+.2f}, {q['ci95'][1]:+.2f}] p={q['p']:.3g}") if q else ""
+        print(f"{c['cell']:<28} {fmt(c['steady_ratio'], 3):>7} {fmt(c['request_ratio'], 3):>7} {fmt(c['tau'][0], 2):>8} "
+              f"{fmt(c['tau'][1], 2):>8}  {qs}{'  INVALID cell' if c['invalid'] else ''}")
+    if p := r["pooled"]:
+        half = (p["ci95"][1] - p["ci95"][0]) / 2
+        print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
+              f"p={p['p']:.3g}; this run sees a loss of about {half:.1f} points")
+    print(f"verdict: {r['verdict']}" + "".join(f"\n  {w}" for w in r["worse"]))
+    return 0
+
+
+def record_cmd(args) -> int:
+    if args.action == "proxy":
+        from evals import agent_traffic
+        sys.argv = ["agent-traffic", "proxy", *args.rest]
+        return agent_traffic.main()
+    if not args.rest or "--out" not in args.rest:
+        raise SystemExit("infer-bench record convert REC [REC ...] --out REPLAY")
+    i = args.rest.index("--out")
+    out, recs = Path(args.rest[i + 1]), [Path(x) for x in args.rest[:i] + args.rest[i + 2:]]
+    r = sessions.convert(recs, out)
+    print(f"{out}: {r['conversations']} conversations, {r['turns']} turns ({r['skipped']} requests skipped); "
+          f"replay with --corpus recorded:{out} --dispatch sessions:S/N")
+    return 0
+
+
 def list_(args) -> int:
     print("presets:")
     for name, p in specs.PRESETS.items():
@@ -189,7 +262,11 @@ def list_(args) -> int:
     print("corpora:")
     for name, (_, cap) in corpora.SHORT.items():
         print(f"  {name:<10} short prompts, output cap {cap}")
+    for name in corpora.GRADED:
+        print(f"  {name:<10} graded, sharar-eval run's prompts and caps")
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
+    print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N")
+    print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")
     return 0
@@ -205,13 +282,16 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--preset", choices=list(specs.PRESETS))
     r.add_argument("--corpus", type=csv, help="comma-separated corpora (infer-bench list)")
     r.add_argument("--context", type=csv, help="comma-separated contexts for long corpora: 8k,16k,32k,64k,128k,256k")
-    r.add_argument("--dispatch", type=csv, help="comma-separated closed:N")
+    r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight) or sessions:S/N (S open conversations)")
     r.add_argument("--sampling", help="greedy, or T,top_p,top_k (sampled requests carry a seed per item)")
     r.add_argument("--seed", type=int, help="another set of per-item seeds for a sampled run")
     r.add_argument("--thinking", choices=("on", "off", "server"), help="server: send nothing about thinking")
     r.add_argument("--max-tokens", type=int, help="replaces every corpus's output cap")
     r.add_argument("--requests-per-stream", type=int, help="a cell sends max(min-requests, N x this)")
     r.add_argument("--min-requests", type=int)
+    r.add_argument("--requests", help="requests per cell: N for every corpus, or corpus=N,... (graded runs: one per item)")
+    r.add_argument("--duration", type=int, help="sessions cells: seconds of turns (default 300)")
+    r.add_argument("--tool-time", action="store_true", help="sessions cells: wait each turn's recorded tool time")
     r.add_argument("--extra", help="JSON object sent with every request, e.g. an engine's own fields")
     r.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json (flush, self-description)")
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
@@ -222,6 +302,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("run")
     p.add_argument("base", nargs="?")
     p.set_defaults(fn=report)
+    g = sub.add_parser("grade", help="score a run's graded requests from its log (no server needed)")
+    g.add_argument("run")
+    g.add_argument("--force", action="store_true", help="grade again cells already graded")
+    g.set_defaults(fn=grade_cmd)
+    c = sub.add_parser("compare", help="two runs of one spec: speed ratios, tau, paired quality and a verdict")
+    c.add_argument("base")
+    c.add_argument("cand")
+    c.add_argument("--json", help="also write the comparison here")
+    c.set_defaults(fn=compare_cmd)
+    rc = sub.add_parser("record", help="proxy: record an agent's traffic (agent-traffic proxy); convert: recordings -> a replay")
+    rc.add_argument("action", choices=("proxy", "convert"))
+    rc.add_argument("rest", nargs=argparse.REMAINDER)
+    rc.set_defaults(fn=record_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
     args = ap.parse_args(argv)
     return args.fn(args)
