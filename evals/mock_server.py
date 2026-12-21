@@ -100,7 +100,11 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     port = int(sys.argv[1])
     Handler.log_path = sys.argv[2] if len(sys.argv) > 2 else None
-    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler, bind_and_activate=False)
+    server.request_queue_size = 256  # the default backlog of 5 resets connections at 64 in flight
+    server.server_bind()
+    server.server_activate()
+    server.serve_forever()
 
 
 if __name__ == '__main__':

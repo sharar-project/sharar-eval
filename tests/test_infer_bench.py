@@ -208,6 +208,20 @@ def test_every_grade_kind_scores_the_reply_and_drops_the_thinking():
     assert grade.reply({"text": "Answer: 7", "reasoning": "", "finish": "length", "request": {}}) == "Answer: 7"
 
 
+
+def test_one_reply_grades_the_same_every_time(tmp_path):
+    from langdetect import detector_factory
+
+    from evals.infer_bench import grade
+    lower = {"kind": "ifeval", "prompt": "Ask a question. Your response must be in English, in all lowercase letters.",
+             "instruction_id_list": ["change_case:english_lowercase"], "kwargs": [{}]}
+    recs = [{"index": i, "item": f"ifeval:{i}", "text": "w0 w1 w2 w3 w4 w5 w6 w7 ", "error": None, "grade": lower}
+            for i in range(256)]  # no language to detect: an unseeded or threaded langdetect answers at random
+    (tmp_path / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    detector_factory._factory = None  # its first use loads the profiles, the step threads raced
+    assert len({x["score"] for x in grade.grade_cell(tmp_path)["items"]}) == 1
+
+
 def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path):
     from evals.infer_bench import corpora, grade
     assert grade.detectable(164) == pytest.approx(3.42, abs=0.01)  # the doc's table: 164 items at d = 5%

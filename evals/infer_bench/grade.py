@@ -26,6 +26,7 @@ from pathlib import Path
 
 BINARY = ("number", "humaneval", "mbpp", "choice", "ifeval", "ifbench", "math", "toolcall")
 SCORED = ("ruler", "wmt")  # graded corpora scored 0-100, outside the pooled right/wrong
+CODE = ("humaneval", "mbpp")
 POOLED_FLOOR = -2.0  # points
 DISCORDANT = 0.05  # the share of changed answers a level's power is stated at before a run
 
@@ -48,7 +49,10 @@ def score(grade: dict, text: str, rec: dict | None = None):
         from evals import hard_eval
         return hard_eval.choice_pred(text) == grade["gold"]
     if kind in ("ifeval", "ifbench"):
+        import langdetect
+
         from evals import hard_eval
+        langdetect.DetectorFactory.seed = 0  # unseeded, one reply's language check flips between two gradings
         return hard_eval.ifeval_grade(grade, text, kind)["correct"]
     if kind == "chrf":
         import sacrebleu
@@ -107,8 +111,13 @@ def grade_cell(cell: Path) -> dict | None:
         s = score(r["grade"], text, r) if ok else (False if r["grade"]["kind"] in BINARY else 0.0)
         return {"index": r["index"], "item": r["item"], "group": r["grade"].get("group", ""), "score": s}
 
-    with ThreadPoolExecutor(max_workers=8) as pool:  # HumanEval runs each program in its own process
-        items = sorted(pool.map(one, graded), key=lambda x: x["index"])
+    # HumanEval and MBPP run each program in its own process, so threads overlap them; the rest grade in order, as
+    # langdetect's lazy profile loading is not thread-safe (IFEval checks failed at random under threads)
+    if graded[0]["grade"]["kind"] in CODE:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            items = sorted(pool.map(one, graded), key=lambda x: x["index"])
+    else:
+        items = sorted(map(one, graded), key=lambda x: x["index"])
     binary = graded[0]["grade"]["kind"] in BINARY
     values = [100.0 * x["score"] if binary else x["score"] for x in items]
     groups = sorted({x["group"] for x in items if x["group"]})
