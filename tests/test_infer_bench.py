@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -153,3 +154,145 @@ def test_record_convert_then_replay_as_sessions(server, tmp_path):
     cell = json.loads((out / "cells/recorded-replay-replay-sessions2x1/cell.json").read_text())
     assert cell["sessions"] == 2 and cell["requests"] > 0 and cell["invalid"] is None
     assert cell["spec"]["accept_length"] == pytest.approx(4.0)
+
+
+# vLLM's /metrics as v0.35.0 writes it: two engine cores, each with its own label set
+VLLM_METRICS = """# HELP vllm:spec_decode_num_drafts_total Number of spec decoding drafts.
+# TYPE vllm:spec_decode_num_drafts_total counter
+vllm:spec_decode_num_drafts_total{engine="0",model_name="m"} 60.0
+vllm:spec_decode_num_drafts_total{engine="1",model_name="m"} 40.0
+vllm:spec_decode_num_draft_tokens_total{engine="0",model_name="m"} 180.0
+vllm:spec_decode_num_draft_tokens_total{engine="1",model_name="m"} 120.0
+vllm:spec_decode_num_accepted_tokens_total{engine="0",model_name="m"} 90.0
+vllm:spec_decode_num_accepted_tokens_total{engine="1",model_name="m"} 60.0
+vllm:spec_decode_num_accepted_tokens_per_pos_total{engine="0",model_name="m",position="0"} 50.0
+vllm:spec_decode_num_accepted_tokens_created{engine="0",model_name="m"} 1.7e9
+"""
+
+
+def test_speculation_adapters_give_tau_in_one_shape():
+    from evals.infer_bench import speculation
+    v = speculation.parse_vllm(VLLM_METRICS)
+    assert v == {"proposed": 300, "accepted": 150, "emitted": 250, "req_rounds": 100}  # per_pos and _created not summed
+    before = {"proposed": 0, "accepted": 0, "emitted": 0, "req_rounds": 0}
+    assert speculation.cell("vllm", before, v)["accept_length"] == pytest.approx(2.5)  # 1 + accepted / drafts
+    assert speculation.parse_vllm("vllm:num_requests_running 0\n") is None  # speculation off
+
+    # SGLang's final chunk with return_spec_tokens_details; llama.cpp's final chunk timings
+    sglang = {"sglext": {"spec_tokens_details": {"spec_accept_rate": 0.5, "spec_accept_length": 3.0,
+                                                 "spec_num_correct_drafts": 20, "spec_num_proposed_drafts": 40,
+                                                 "spec_verify_ct": 10}}}
+    llama = {"timings": {"prompt_n": 12, "predicted_n": 30, "predicted_ms": 300.0, "draft_n": 32, "draft_n_accepted": 20}}
+    s = speculation.cell("sglang", None, None, [sglang, sglang, {"sglext": {}}])
+    assert s["accept_length"] == pytest.approx(3.0) and s["requests"] == 2 and s["accept_rate"] == pytest.approx(0.5)
+    ll = speculation.cell("llama.cpp", None, None, [llama])
+    assert ll["accept_length"] == pytest.approx(3.0) and ll["accept_rate"] == pytest.approx(20 / 32)  # 30 over 10 rounds
+    assert speculation.cell("llama.cpp", None, None, [{"timings": {"predicted_n": 30}}]) is None  # no draft: not exposed
+    assert speculation.request_fields("sglang") == {"return_spec_tokens_details": True}
+
+
+def test_power_sampler_integrates_energy_and_falls_back_to_system_memory(tmp_path):
+    import sys
+
+    from evals.infer_bench import power
+    assert power.parse_nvidia("4.00, [N/A]\n") == (4.0, None)  # a GB10: unified memory is not reported
+    assert power.parse_tegrastats("RAM 2448/7764MB (lfb 1x4MB) CPU [5%@1420] VDD_IN 5136mW/5136mW") == (5.136, 2448.0)
+    assert power.parse_powermetrics("Combined Power (CPU + GPU + ANE): 1234 mW") == (1.234, None)
+    (tmp_path / "meminfo").write_text("MemTotal:       131072000 kB\nMemFree: 1 kB\nMemAvailable:   65536000 kB\n")
+    (tmp_path / "42").mkdir()
+    (tmp_path / "42" / "status").write_text("Name:\tengine\nVmRSS:\t  2097152 kB\n")
+    fake = ("fake-smi", [sys.executable, "-c", "import time\nfor _ in range(8):\n print('100.0, [N/A]', flush=True)\n"
+                                               " time.sleep(0.05)"], power.parse_nvidia)
+    with power.Sampler(("power", "memory"), pid=42, platform=fake, proc=tmp_path) as s:
+        s.process.wait(timeout=10)
+        time.sleep(0.05)
+    out = s.summary(output_tokens=1000)
+    assert out["power_w_mean"] == pytest.approx(100.0)
+    assert out["energy_j"] == pytest.approx(100.0 * (s.power[-1][0] - s.power[0][0]), rel=1e-3)
+    assert out["tok_per_j"] == pytest.approx(1000 / out["energy_j"], rel=1e-3)
+    assert out["memory_source"] == "system" and out["peak_memory_mb"] == pytest.approx(64000.0)
+    assert out["peak_rss_mb"] == pytest.approx(2048.0)
+
+
+def test_measured_run_reports_power_per_cell_and_pairs_with_an_unmeasured_run(server, tmp_path, monkeypatch):
+    import sys
+
+    from evals.infer_bench import power
+    fake = ("fake-smi", [sys.executable, "-c", "import time\nwhile True:\n print('50.0, 1024', flush=True)\n"
+                                               " time.sleep(0.02)"], power.parse_nvidia)
+    monkeypatch.setattr(power, "source", lambda: fake)
+    out = tmp_path / "run"
+    args = ["run", "--url", server, "--corpus", "code", "--dispatch", "closed:2", "--engine", "hibana", "--out", str(out),
+            "--max-tokens", "300", "--extra", '{"ignore_eos": true}']  # 300 tokens at 1 ms: outlasts the sampler's start
+    assert run.main([*args, "--measure", "power,memory"]) == 0
+    cell = json.loads((out / "cells/code-short-closed2/cell.json").read_text())
+    assert cell["power_w_mean"] == pytest.approx(50.0) and cell["tok_per_j"] > 0
+    assert cell["memory_source"] == "fake-smi" and cell["peak_memory_mb"] == 1024.0
+    assert run.main(args) == 0  # the same spec hash: measuring changes nothing the engine sees
+    with pytest.raises(SystemExit):
+        spec.build("smoke", measure=("watts",))
+
+
+def test_check_reports_the_contract_and_run_records_it(server, tmp_path, monkeypatch, capsys):
+    from evals.infer_bench import check
+    monkeypatch.setattr(check, "count_tokens", lambda text: len(text.split()))  # the mock counts words
+    r = {f["feature"]: f for f in check.run(server, "hibana")["features"]}
+    assert {k: v["status"] for k, v in r.items()} == {
+        "stream_usage": "pass", "thinking": "unchecked", "seed": "pass", "ignore_eos": "pass", "cache_flush": "pass",
+        "cached_tokens": "pass", "logprobs": "pass", "speculation": "pass", "prompt_tokens": "pass"}
+    r = {f["feature"]: f for f in check.run(server, "llama.cpp")["features"]}
+    assert r["cache_flush"]["status"] == "not exposed" and r["cache_flush"]["fallback"].startswith("a nonce")
+    assert r["speculation"]["status"] == "not exposed"  # no timings.draft_n in the reply
+    monkeypatch.setattr(check, "count_tokens", lambda text: 2 * len(text.split()))
+    assert run.main(["check", "--url", server, "--engine", "hibana"]) == 1
+    assert "prompt_tokens  FAIL" in capsys.readouterr().out
+
+    out = tmp_path / "run"
+    assert run.main(["run", "--url", server, "--corpus", "chat", "--engine", "hibana", "--out", str(out)]) == 0
+    contract = json.loads((out / "run.json").read_text())["contract"]
+    assert contract == {"stream_usage": "pass", "cache_flush": "pass", "cached_tokens": "pass", "logprobs": "pass",
+                        "speculation": "pass"}
+
+
+def lp(tokens, tops):
+    """Logprob entries as the OpenAI stream carries them: the chosen token and its top alternatives."""
+    return [{"token": t, "logprob": top[0][1], "top_logprobs": [{"token": a, "logprob": b} for a, b in top]}
+            for t, top in zip(tokens, tops)]
+
+
+def test_l0_compares_only_while_the_greedy_replies_agree():
+    import math
+
+    from evals.infer_bench import l0
+    same = [("a", -0.1), ("b", -2.5)]
+    base = lp(["a", "a", "a", "x"], [same] * 4)
+    # position 1 shifts mass, position 2 picks another token (the last compared), position 3 is past the divergence
+    cand = lp(["a", "a", "b", "y"], [same, [("a", -0.5), ("b", -1.0)], [("b", -0.2), ("c", -1.9)], same])
+    pos, diverged = l0.positions(base, cand)
+    assert diverged == 2 and len(pos) == 3
+    assert pos[0] == (pytest.approx(0.0), True) and pos[1][1] and not pos[2][1]
+    p = [math.exp(-0.1), math.exp(-2.5)]
+    q = [math.exp(-0.5), math.exp(-1.0)]
+    want = sum(pi / sum(p) * math.log((pi / sum(p)) / (qi / sum(q))) for pi, qi in zip(p, q))
+    assert pos[1][0] == pytest.approx(want)
+    # "a" missing from the candidate's top K takes its smallest top-K logprob
+    assert pos[2][0] == pytest.approx(l0.kl_topk([{"token": "a", "logprob": -0.1}, {"token": "b", "logprob": -2.5}],
+                                                 [{"token": "b", "logprob": -0.2}, {"token": "a", "logprob": -1.9}]))
+    r = l0.compare([("code", base, cand), ("chat", base, base)])
+    assert r["chat"]["argmax_agree"] == 1.0 and r["chat"]["kl_mean"] == pytest.approx(0.0) and r["chat"]["diverged"] == 0
+    assert r["code"]["positions"] == 3 and r["code"]["argmax_agree"] == pytest.approx(2 / 3, abs=1e-4)
+    assert r["all"]["items"] == 2 and r["all"]["diverged_at_p50"] == 2
+
+
+def test_l0_from_runs_pairs_logged_logprobs_or_says_not_exposed(server, tmp_path, capsys):
+    out = {}
+    for name in ("base", "cand"):
+        out[name] = tmp_path / name
+        assert run.main(["run", "--url", server, "--corpus", "code", "--logprobs", "3", "--engine", "hibana",
+                         "--out", str(out[name])]) == 0
+    assert run.main(["l0", "--runs", str(out["base"]), str(out["cand"])]) == 0
+    table = capsys.readouterr().out.split("diverged\n")[1]
+    assert table.split()[:7] == ["code", "8", "64", "0.0000", "0.000", "100.0%", "0"]  # 8 requests of 8 tokens
+    write_run(tmp_path / "plain", "h", {"code-short-closed1": (1.0, numbers(["7"]))})  # logged with no logprobs
+    assert run.main(["l0", "--runs", str(tmp_path / "plain"), str(out["cand"])]) == 2
+    assert "L0 not exposed" in capsys.readouterr().out

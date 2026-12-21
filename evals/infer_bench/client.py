@@ -1,5 +1,7 @@
 """One streamed chat request, recorded for the log: when it was sent, every content chunk's arrival time and length,
-the text (reply and reasoning apart), usage, finish reason, or the error."""
+the text (reply and reasoning apart), usage, finish reason, or the error. Where the engine sends them: its own
+per-request speculation counters (SGLang's `sglext`, llama.cpp's `timings`; evals/infer_bench/speculation.py) and,
+when the request asked, the logprobs of every token (L0)."""
 from __future__ import annotations
 
 import json
@@ -26,6 +28,9 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
                 chunk = json.loads(line[5:])
                 if chunk.get("usage"):
                     rec["usage"] = chunk["usage"]
+                for k in ("sglext", "timings"):
+                    if chunk.get(k):
+                        rec[k] = chunk[k]
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
                     content = delta.get("content") or ""
@@ -35,6 +40,8 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
                         text.append(content)
                         reasoning.append(thought)
                     rec["finish"] = choice.get("finish_reason") or rec["finish"]
+                    if body.get("logprobs") and (choice.get("logprobs") or {}).get("content"):
+                        rec.setdefault("logprobs", []).extend(choice["logprobs"]["content"])
     except Exception as exc:  # noqa: BLE001  recorded, never raised: one failed request must not stop the cell
         rec["error"] = f"{type(exc).__name__}: {exc}"[:500]
     rec["done"] = round(time.monotonic() - t0, 6)

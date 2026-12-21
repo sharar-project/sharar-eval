@@ -1,7 +1,8 @@
 """A GPU-free OpenAI chat server: streams one word per token, honours max_completion_tokens / max_tokens and
 ignore_eos (otherwise it stops after 8 tokens), ends every other reply with a tool call when tools are offered, and
-reports usage with cached prompt tokens. `sharar-eval bench prepare` sends AIPerf to it so AIPerf resolves datasets
-with no engine serving; the tests exercise the suite end to end against it.
+reports usage with cached prompt tokens. A sampled request (temperature > 0) with a seed gets words that depend on the
+seed; logprobs with top_logprobs K gives each token K alternatives. `sharar-eval bench prepare` sends AIPerf to it so
+AIPerf resolves datasets with no engine serving; the tests exercise the suite end to end against it.
 
     python -m evals.mock_server PORT [LOG.jsonl]
 """
@@ -75,8 +76,14 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         base = {'id': 'chatcmpl-mock', 'object': 'chat.completion.chunk', 'created': int(time.time()), 'model': MODEL}
+        seeded = f"s{body['seed']}" if body.get('temperature') and body.get('seed') is not None else ''
         for i in range(n - (1 if call else 0)):
-            send({**base, 'choices': [{'index': 0, 'delta': {'content': f'w{i} '}, 'finish_reason': None}]})
+            choice = {'index': 0, 'delta': {'content': f'{seeded}w{i} '}, 'finish_reason': None}
+            if body.get('logprobs'):
+                top = [{'token': f'{seeded}w{i} ', 'logprob': -0.05}]
+                top += [{'token': f'alt{j}', 'logprob': -3.0 - j} for j in range(1, int(body.get('top_logprobs') or 0))]
+                choice['logprobs'] = {'content': [{'token': f'{seeded}w{i} ', 'logprob': -0.05, 'top_logprobs': top}]}
+            send({**base, 'choices': [choice]})
             time.sleep(0.001)
         if call:
             name = body['tools'][0]['function']['name']

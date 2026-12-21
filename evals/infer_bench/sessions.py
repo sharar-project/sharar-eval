@@ -52,16 +52,18 @@ def parse(dispatch: str) -> tuple[int, int]:
         raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not sessions:S/N with S >= N >= 1") from None
 
 
-def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path, seed: str) -> dict:
-    from evals import agent_replay, efficiency
+def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path, seed: str,
+             engine: str = "hibana") -> dict:
+    from evals import agent_replay
+    from evals.infer_bench import speculation
     s, n = parse(dispatch)
     tasks = agent_replay.load_tasks(replay_dir(corpus))
     a = types.SimpleNamespace(url=url, model=model, label=cell.name, tool_mode="recorded" if spec.tool_time else "none",
                               thinking=spec.thinking, tool_choice="none")
-    before = efficiency.spec_counters(url)
+    before = speculation.snapshot(url, engine)
     with open(cell / "turns.jsonl", "w") as log:
         level = agent_replay.steady_level(a, tasks, s, n, log, random.Random(seed), spec.duration or DEFAULT_DURATION)
-    after = efficiency.spec_counters(url)
+    after = speculation.snapshot(url, engine)
     turns = [json.loads(x) for x in (cell / "turns.jsonl").read_text().splitlines()]
     turns = [t for t in turns if t.get("kind") == "agent_turn" and "error" not in t and t.get("first")]
     ttft = [t["first"] - t["t0"] for t in turns]
@@ -79,7 +81,8 @@ def run_cell(url: str, model: str, spec, corpus: str, dispatch: str, cell: Path,
             "open_context_p50": level["open_ctx_p50"], "tasks_finished": level["tasks"],
             "flagged": {"failed_turns": level["failed_turns"]} if level["failed_turns"] else {},
             "invalid": [f"{level['failed_turns']} turns failed"] if level["failed_turns"] else None,
-            "spec": efficiency.spec_delta(before, after)}
+            # server-wide counters only: agent_replay keeps no reply fields, so SGLang and llama.cpp are "not exposed"
+            "spec": speculation.cell(engine, before, after)}
 
 
 # ---------------------------------------------------------------- record
