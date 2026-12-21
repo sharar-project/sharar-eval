@@ -9,7 +9,7 @@
   {"corpus": "ruler", "context": "128k", "dispatch": "closed:1", "weight": 1, "why": "retrieval at long context, where tau collapses"},
   {"corpus": "mrcr", "context": "64k", "dispatch": "closed:1", "weight": 1, "why": "multi-round coreference at long context"},
   {"corpus": "multilingual", "context": "short", "dispatch": "closed:4", "weight": 1, "why": "drafters are weakest here"},
-  {"corpus": "agent", "context": "replay", "dispatch": "sessions:64/16", "weight": 1, "why": "agent replay past the cache (64 open conversations stand for 2x capacity)"},
+  {"corpus": "agent", "context": "replay", "dispatch": "sessions:2x/16", "weight": 1, "why": "agent replay with open conversations twice the engine's KV capacity"},
   {"corpus": "chat", "context": "short", "dispatch": "closed:64", "weight": 1, "why": "the scheduler at full batch"}
  ],
  "corpus_fields": {"math500": {"thinking": "on"}}

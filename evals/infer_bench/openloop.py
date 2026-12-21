@@ -35,8 +35,9 @@ def schedule(rate: float, n: int, seed: str) -> list[float]:
     return out
 
 
-def requests(spec, corpus: str, rate: float) -> int:
-    return spec.requests.get(corpus) or spec.requests.get("*") or max(spec.min_requests, math.ceil(SECONDS * rate))
+def requests(spec, corpus: str, rate: float) -> int | None:
+    count = spec.requests.get(corpus) or spec.requests.get("*") or max(spec.min_requests, math.ceil(SECONDS * rate))
+    return None if count == "all" else count
 
 
 def send(url: str, key: str | None, bodies: list[dict], arrivals: list[float], cap: int) -> list[dict]:

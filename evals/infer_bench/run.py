@@ -23,6 +23,10 @@
     sharar-eval infer-bench run --url URL --preset smoke --measure power,memory --engine-pid PID --out runs/ib/x
     sharar-eval infer-bench check --url URL --engine sglang                       # the engine contract, before a run
     sharar-eval infer-bench l0 --url BASE --cand-url CAND                         # KL and argmax agreement, per domain
+    sharar-eval infer-bench run --url URL --preset L1 --engine-version main@abc --save-baseline --out runs/ib/l1-base
+    sharar-eval infer-bench compare runs/ib/l1-cand                               # the base found by its spec hash
+    sharar-eval infer-bench gate --url URL --candidate-url URL2 --base-version main@abc --method kv-cache \
+        --level auto --out runs/ib/gate-x                                         # lossless, passed@Lk or rejected
     sharar-eval infer-bench list                                                  # presets with their power, corpora
 
 A run directory holds one spec (run.json records it and its hash; a later run into it must have the same hash) and per
@@ -67,10 +71,10 @@ def csv(text: str) -> tuple[str, ...]:
 
 
 def counts(text: str) -> dict:
-    """"300" (every corpus) or "gsm8k=300,ruler=24"."""
-    if text.isdigit():
-        return {"*": int(text)}
-    return {k: int(v) for k, v in (x.split("=") for x in csv(text))}
+    """"300" (every corpus) or "gsm8k=300,ruler=24"; "all" is every item of a cell's pool once."""
+    if text.isdigit() or text == "all":
+        return {"*": int(text) if text.isdigit() else text}
+    return {k: v if v == "all" else int(v) for k, v in (x.split("=") for x in csv(text))}
 
 
 def cells(spec: specs.Spec) -> list[tuple[str, str, str]]:
@@ -221,6 +225,9 @@ def run(args) -> int:
                        extra=extra(args), duration=args.duration, tool_time=True if args.tool_time else None,
                        split=args.split, measure=args.measure)
     plan = cells(spec)
+    if not args.cache_tokens and any(d.startswith("sessions:") and isinstance(sessions.parse(d)[0], float) for _, _, d in plan):
+        raise SystemExit("infer-bench: sessions:Fx/N needs the KV capacity: give --cache-tokens N (the engine does not "
+                         "report it)")
     if args.reference and json.loads((Path(args.reference) / "run.json").read_text())["spec_hash"] != spec.digest():
         raise SystemExit(f"infer-bench: the reference {args.reference} is another spec, not {spec.digest()}")
     out = Path(args.out)
@@ -253,7 +260,15 @@ def run(args) -> int:
         cell.mkdir(parents=True, exist_ok=True)
         s = run_cell(args, spec, model, tag, corpus, context, dispatch, cell)
         print(row(s), flush=True)
+    if args.save_baseline:
+        from evals.infer_bench import baselines
+        print(f"baseline stored at {baselines.save(store(args), out)}")
     return 0
+
+
+def store(args) -> Path:
+    from evals.infer_bench import baselines
+    return Path(args.baselines) if args.baselines else baselines.default_store()
 
 
 def load_cells(run_dir: Path) -> dict[str, dict]:
@@ -325,6 +340,9 @@ def grade_cmd(args) -> int:
 
 def compare_cmd(args) -> int:
     from evals.infer_bench import grade
+    if args.cand is None:
+        from evals.infer_bench import baselines
+        args.cand, args.base = args.base, baselines.base_for(store(args), Path(args.base), args.base_version)
     r = grade.compare(Path(args.base), Path(args.cand))
     if args.json:
         Path(args.json).write_text(json.dumps(r, indent=1) + "\n")
@@ -448,8 +466,8 @@ def list_(args) -> int:
         print(f"  {name:<10} {graded.ABOUT.get(name, 'graded, as sharar-eval run')}; thinking "
               f"{graded.THINKING.get(name, 'off')} unless --thinking")
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
-    print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N")
-    print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N")
+    print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
+    print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")
     print(f"  {'mrcr':<10} graded, OpenAI MRCR conversations (2, 4, 8 needles) at {', '.join(corpora.CONTEXTS)}")
@@ -484,7 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--max-tokens", type=int, help="replaces every corpus's output cap")
     r.add_argument("--requests-per-stream", type=int, help="a cell sends max(min-requests, N x this)")
     r.add_argument("--min-requests", type=int)
-    r.add_argument("--requests", help="requests per cell: N for every corpus, or corpus=N,... (graded runs: one per item)")
+    r.add_argument("--requests", help="requests per cell: N for every corpus, or corpus=N,...; "
+                   "all: every item of the cell once")
     r.add_argument("--duration", type=int, help="sessions cells: seconds of turns (default 300)")
     r.add_argument("--tool-time", action="store_true", help="sessions cells: wait each turn's recorded tool time")
     r.add_argument("--split", choices=("public", "hidden"), help="hidden: the keyed held-out share (needs the key)")
@@ -496,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
     r.add_argument("--model", help="served model name (default: the first of /v1/models)")
     r.add_argument("--api-key")
+    r.add_argument("--save-baseline", action="store_true", help="store the finished run as the baseline of its spec")
+    r.add_argument("--baselines", help="the baseline store (default: $HIBANA_RESULTS/infer-bench/baselines)")
     r.set_defaults(fn=run)
     p = sub.add_parser("report", help="a run's cells; with a base run, the ratio of steady-state tok/s to it")
     p.add_argument("run")
@@ -507,8 +528,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--force", action="store_true", help="grade again cells already graded")
     g.set_defaults(fn=grade_cmd)
     c = sub.add_parser("compare", help="two runs of one spec: speed ratios, tau, paired quality and a verdict")
-    c.add_argument("base")
-    c.add_argument("cand")
+    c.add_argument("base", help="the base run, or with no second run the candidate (its base found in the store)")
+    c.add_argument("cand", nargs="?")
+    c.add_argument("--baselines", help="the baseline store (default: $HIBANA_RESULTS/infer-bench/baselines)")
+    c.add_argument("--base-version", help="the stored baseline's engine version, when the store holds several")
     c.add_argument("--json", help="also write the comparison here")
     c.set_defaults(fn=compare_cmd)
     sc = sub.add_parser("scorecard", help="the headline cells of a run, each with its accuracy badge")
@@ -550,6 +573,8 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
+    from evals.infer_bench import gate
+    gate.add_parser(sub)
     args = ap.parse_args(argv)
     return args.fn(args)
 

@@ -9,9 +9,10 @@ The scorecard is no single number: per headline cell the steady and per-request 
 "@L1" to "@L3" (the level the configuration's gate passed), "not graded" (no gate, or one for another configuration),
 or "INVALID" (the cell failed its degeneration guard, or the gate rejected the configuration).
 
-A gate is a JSON file, or a directory holding gate.json, with `verdict` (passed, lossless or not worse pass; rejected
-or worse reject) and `level` (L1-L3). When it names the configuration it judged (`engine_version` and `model`, or
-`cand`, a run directory), that must be the scored run's, else the run is not graded.
+A gate is a JSON file, or a directory holding gate.json (`infer-bench gate --out` writes one), with `verdict` (passed,
+passed@Lk, lossless or not worse pass; rejected or worse reject; incomplete gives no level) and `level` (L1-L3). When
+it names the configuration it judged (`engine_version` and `model`, or `cand`, a run directory), that must be the
+scored run's, else the run is not graded.
 
 `infer-bench rsi RUN` writes RUN/rsi.json (or --out) and prints it:
 
@@ -70,7 +71,7 @@ def gate_badge(gate: dict | None, meta: dict) -> tuple[str, list[str]]:
     verdict, level = gate.get("verdict"), gate.get("level")
     if verdict in REJECT:
         return "INVALID", [f"the gate rejected the configuration at {level or 'its level'}"]
-    if verdict in PASS and level in GRADED_LEVELS:
+    if (verdict in PASS or str(verdict).startswith("passed@")) and level in GRADED_LEVELS:
         return f"@{level}", []
     return "not graded", [f"the gate gives no passing level (verdict {verdict!r}, level {level!r})"]
 

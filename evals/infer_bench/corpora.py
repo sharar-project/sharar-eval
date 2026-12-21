@@ -51,13 +51,14 @@ def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
     return [c for c in wanted if c in supported]
 
 
-def items(corpus: str, context: str, n: int, tag: str, split: str = "public") -> list[dict]:
-    """n requests' items, cycling the split's share of the pool: id, the user message (tag first) or a whole
-    conversation (`messages`: MRCR, toolcall), the output cap, and for graded corpora what grading needs. The split is
-    applied here, so it holds for every corpus."""
+def items(corpus: str, context: str, n: int | None, tag: str, split: str = "public") -> list[dict]:
+    """n requests' items, cycling the split's share of the pool (n None: each of them once): id, the user message (tag
+    first) or a whole conversation (`messages`: MRCR, toolcall), the output cap, and for graded corpora what grading
+    needs. The split is applied here, so it holds for every corpus."""
     rows = hidden.select(pool(corpus, context), split, hidden.key())
     if not rows:
         raise SystemExit(f"infer-bench: corpus {corpus!r} at {context} has no {split} items")
+    n = len(rows) if n is None else n
     return [tagged(rows[k % len(rows)], f"[request {tag}-{k}]") for k in range(n)]
 
 

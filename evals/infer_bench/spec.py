@@ -79,15 +79,21 @@ PRESETS = {
     "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "mbpp", "mmlupro", "ifeval", "ruler"), "context": ("32k", "128k"),
            "dispatch": ("closed:4",), "requests": {"gsm8k": 1319, "humaneval": 164, "mgsm": 2750, "mbpp": 500,
                                                    "mmlupro": 1400, "ifeval": 541, "ruler": 120}},
+    # Every item once of the corpora L2 lacks ("all": each cell's whole pool, as MRCR's and LongProc's differ by context).
+    "L3": {"corpus": ("gpqa", "ruler", "mrcr", "longproc", "math500"), "context": ("32k", "128k"),
+           "dispatch": ("closed:4",), "requests": {"gpqa": 198, "ruler": 120, "mrcr": "all", "longproc": "all",
+                                                   "math500": 500}},
     # The scorecard's headline cells (evals/workloads/headline_v1.json); rsi runs them on the hidden split.
     "standard": STANDARD,
     "rsi": {**STANDARD, "split": "hidden"},
 }
 
 
-def requests(spec: "Spec", corpus: str, n: int) -> int:
-    """Requests in a cell: the spec's count for the corpus, else max(min_requests, N x requests_per_stream)."""
-    return spec.requests.get(corpus) or spec.requests.get("*") or max(spec.min_requests, n * spec.requests_per_stream)
+def requests(spec: "Spec", corpus: str, n: int) -> int | None:
+    """Requests in a cell: the spec's count for the corpus, else max(min_requests, N x requests_per_stream). None for
+    "all": every item of the cell's pool once."""
+    count = spec.requests.get(corpus) or spec.requests.get("*") or max(spec.min_requests, n * spec.requests_per_stream)
+    return None if count == "all" else count
 
 
 def build(preset: str | None, **overrides) -> Spec:

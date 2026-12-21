@@ -765,3 +765,82 @@ def test_l0_from_runs_pairs_logged_logprobs_or_says_not_exposed(server, tmp_path
     write_run(tmp_path / "plain", "h", {"code-short-closed1": (1.0, numbers(["7"]))})  # logged with no logprobs
     assert run.main(["l0", "--runs", str(tmp_path / "plain"), str(out["cand"])]) == 2
     assert "L0 not exposed" in capsys.readouterr().out
+
+
+def quality(delta, ci, p, wins=0, losses=0, n=4000):
+    return {"kind": "binary", "n": n, "delta": delta, "ci95": list(ci), "p": p, "wins": wins, "losses": losses}
+
+
+def comparison(cells, pooled, speed=1.3):
+    return {"cells": [{"cell": f"{c}-short-closed4", "steady_ratio": speed, "request_ratio": speed, "invalid": False,
+                       "quality": q} for c, q in cells.items()], "pooled": pooled}
+
+
+def judged(cells, pooled, speed=1.3, want=("gsm8k",), level="L2"):
+    from evals.infer_bench import gate
+    return gate.verdict(comparison(cells, pooled, speed), level, list(want), {f"{c}-short-closed4": c for c in cells})
+
+
+def test_gate_verdict_lossless_passed_and_rejected():
+    same = quality(0.0, (-0.6, 0.6), 1.0)
+    r = judged({"gsm8k": same}, same, speed=1.0)  # a lossless change needs no speed gain
+    assert r["verdict"] == "lossless" and r["floor"] == pytest.approx(0.69, abs=0.01) and not r["close"]
+    small = quality(-0.4, (-0.9, 0.1), 0.3, wins=10, losses=26)  # not significant, but more changed than the floor allows
+    assert judged({"gsm8k": small}, small)["verdict"] == "passed@L2"
+    worse = quality(-3.0, (-5.0, -1.0), 0.01, wins=1, losses=12)
+    r = judged({"gsm8k": small, "humaneval": worse}, small, want=("gsm8k", "humaneval"))
+    assert r["verdict"] == "rejected" and "humaneval-short-closed4" in r["reasons"][0]
+    r = judged({"gsm8k": small}, quality(-2.5, (-5.5, 0.5), 0.08, wins=2, losses=6))  # not significant, too large
+    assert r["verdict"] == "rejected" and "exceeds 2.0" in r["reasons"][0]
+    better = quality(1.5, (0.2, 2.8), 0.02, wins=9, losses=1)  # differs, so not lossless: it must pay for itself
+    r = judged({"gsm8k": better}, better, speed=1.08)
+    assert r["verdict"] == "rejected" and "speed" in r["reasons"][0]
+
+
+def test_gate_escalates_while_close_and_stops_at_a_decisive_level(tmp_path, monkeypatch, capsys):
+    from evals.infer_bench import gate
+    wide = {"verdict": "passed@L1", "reasons": [], "speed": 1.3, "floor": 1.6, "missing": [], "close": True}
+    outcomes = {"L1": wide, "L2": {**wide, "verdict": "passed@L2", "floor": 0.6, "close": False}}
+    ran = []
+    monkeypatch.setattr(gate, "live_level", lambda args, level, store: (ran.append(level), tmp_path, tmp_path, {})[1:])
+    monkeypatch.setattr(gate, "judge", lambda b, c, level, *a: ({}, {"level": level, **outcomes[level]}))
+    args = ["gate", "--url", "u", "--candidate-url", "v", "--base-version", "main", "--out", str(tmp_path / "g")]
+    assert run.main(args) == 0
+    assert ran == ["L1", "L2"] and json.loads((tmp_path / "g/gate.json").read_text())["verdict"] == "passed@L2"
+    outcomes["L1"] = {**wide, "verdict": "rejected", "close": False}
+    ran.clear()
+    run.main(args)
+    assert ran == ["L1"]  # a rejection is decisive
+    assert gate.close("passed@L1", quality(-0.5, (-1.6, 0.6), 0.4)) and not gate.close("rejected", quality(-3, (-5, -1), 0.01))
+    assert not gate.close("lossless", quality(0.0, (-0.8, 0.8), 1.0))
+
+
+def test_gate_adds_the_methods_tasks_and_does_not_pass_without_them(monkeypatch):
+    from evals.infer_bench import gate
+    assert {"ruler", "mrcr", "longproc"} <= set(gate.expected("L1", "kv-cache"))
+    assert "math500" in gate.expected("L2", "relaxed-acceptance")
+    monkeypatch.setattr(gate, "missing_data", lambda c, contexts: "data missing" if c == "gpqa" else None)
+    overrides, skipped = gate.plan("L1", "weight-quant")
+    assert overrides["corpus"] == ("gsm8k", "humaneval", "mgsm", "ruler", "mmlupro") and skipped == {"gpqa": "data missing"}
+    assert overrides["requests"]["gsm8k"] == 300 and overrides["requests"]["mmlupro"] == gate.REQUIRED_REQUESTS["mmlupro"]
+    ok = quality(0.0, (-0.5, 0.5), 1.0)
+    r = gate.verdict(comparison({"mmlupro": ok}, ok), "L1", ["mmlupro", "gpqa"], {"mmlupro-short-closed4": "mmlupro"},
+                     skipped=skipped)
+    assert r["verdict"] == "incomplete" and r["missing"] == ["gpqa"] and "gpqa (data missing)" in r["reasons"][-1]
+
+
+def test_baselines_are_found_by_spec_hash_only(server, tmp_path):
+    from evals.infer_bench import baselines
+    store = tmp_path / "store"
+    common = ["run", "--url", server, "--preset", "smoke", "--engine", "hibana", "--baselines", str(store)]
+    assert run.main([*common, "--engine-version", "main", "--save-baseline", "--out", str(tmp_path / "base")]) == 0
+    assert run.main([*common, "--engine-version", "cand", "--out", str(tmp_path / "cand")]) == 0
+    stored = baselines.base_for(store, tmp_path / "cand")
+    assert json.loads((stored / "run.json").read_text())["engine_version"] == "main"
+    assert run.main(["compare", str(tmp_path / "cand"), "--baselines", str(store)]) == 0
+    assert run.main([*common, "--engine-version", "cand", "--sampling", "1.0,0.95,20", "--out", str(tmp_path / "other")]) == 0
+    with pytest.raises(SystemExit, match="no baseline of spec"):  # another spec hash: never reused
+        baselines.base_for(store, tmp_path / "other")
+    (tmp_path / "other/cells/chat-short-closed1/cell.json").unlink()
+    with pytest.raises(SystemExit, match="unfinished"):
+        baselines.save(store, tmp_path / "other")
