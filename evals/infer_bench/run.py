@@ -181,11 +181,13 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
         after = speculation.snapshot(args.url, args.engine)
         logged = [{"item": it["id"], "prompt_sha256": prompt_sha256(it, b),
                    "request": {k: v for k, v in b.items() if k not in ("messages", "tools")},
-                   **({"grade": it["grade"]} if "grade" in it else {}), **r} for it, b, r in zip(items, bodies, recs)]
+                   **({"grade": it["grade"]} if "grade" in it else {}),
+                   **({"repetitive_ratio": it["repetitive_ratio"]} if "repetitive_ratio" in it else {}), **r}
+                  for it, b, r in zip(items, bodies, recs)]
         with open(cell / "requests.jsonl", "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in logged)
         summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
-                   **(openloop.summarize(recs, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(recs, n)),
+                   **(openloop.summarize(logged, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(logged, n)),
                    "spec": speculation.cell(args.engine, before, after, recs)}
         if getattr(args, "reference", None):
             summary = reference.apply(summary, logged, Path(args.reference))

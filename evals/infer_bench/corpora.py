@@ -5,7 +5,7 @@ request is drawn from it.
 - chat, prose, code, math: the 8 hand-written prompts per test of evals/speed/decode.py, with its output caps
   (256 / 1,024 / 1,024 / 768) and natural stops. Context "short".
 - ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
-  tasks interleaved, at 8k / 16k / 32k / 64k / 128k / 256k (257,024 tokens: RULER_LENGTHS). Answers are short, so
+  tasks interleaved, at 8k / 16k / 32k / 64k / 128k / 256k (257,024 tokens: LENGTHS). Answers are short, so
   these cells are mostly prefill and the start of decode; each item keeps what grading needs.
 - gsm8k, mgsm, humaneval: graded short corpora, the prompts and caps of evals/accuracy_eval.py (`sharar-eval run`'s
   tasks), items in file order (MGSM: the languages in turn), each request carrying what `infer-bench grade` needs.
@@ -28,9 +28,10 @@ GRADED = ("gsm8k", "mgsm", "humaneval", *graded.CORPORA)
 LONG = ("ruler", "code-long", "mrcr", "longproc")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
 RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k", "256k")
-# RULER at 256k: 5,120 tokens under 262,144, so the prompt, the chat template and a 4,096-token answer fit a
-# 262,144-token window. Its set takes over ten minutes to make (the first of its twelve tasks alone: 55 s).
-RULER_LENGTHS = {**CONTEXTS, "256k": 257024}
+# Every long corpus's prompt budget. 256k is 5,120 tokens under 262,144, so the prompt, the chat template and the
+# answer fit a 262,144-token window: at the full 262,144, Hibana refused every code-long 256k request (HTTP 400).
+# RULER's 256k set takes over ten minutes to make (the first of its twelve tasks alone: 55 s).
+LENGTHS = {**CONTEXTS, "256k": 257024}
 WALKTHROUGH = ("\n\nWalk through the code above file by file: for each function or class, say what it does and how it "
                "is used. Be thorough.")
 WALKTHROUGH_TOKENS = 1024
@@ -73,12 +74,12 @@ def pool(corpus: str, context: str) -> list[dict]:
         from evals import ruler2
         return [{"id": r["id"], "content": r["question"], "max_tokens": ruler2.MAX_TOKENS,
                  "grade": {"kind": "ruler2", "match": r["match"], "expected": r["expected"], "group": r["group"]}}
-                for r in ruler_rows(RULER_LENGTHS[context])]
+                for r in ruler_rows(LENGTHS[context])]
     if corpus in ("mrcr", "longproc"):
         from evals.infer_bench import longctx
         return longctx.pool(corpus, context)
     if corpus == "code-long":
-        slices = code_slices(CONTEXTS[context] - WALKTHROUGH_TOKENS - 64)
+        slices = code_slices(LENGTHS[context] - WALKTHROUGH_TOKENS - 64)
         return [{"id": f"code-long:{i}", "content": f"\n{s}{WALKTHROUGH}", "max_tokens": WALKTHROUGH_TOKENS}
                 for i, s in enumerate(slices)]
     raise SystemExit(f"infer-bench: unknown corpus {corpus!r}")

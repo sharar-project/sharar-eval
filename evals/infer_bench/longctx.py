@@ -31,6 +31,9 @@ from evals import datasets
 MRCR_MAX_TOKENS = 2048
 MRCR_CHARS = (2, 6)  # chars per token bounds for the cheap prefilter before counting (measured: 4.2-4.8)
 LONGPROC_TASKS = ("html_to_tsv", "path_traversal", "tom_tracking")
+# tom_tracking's answer restates the whole state at every step: correct replies compressed to 0.033-0.054 on Flash-Next,
+# under the guard's 0.10, while a loop repeating one step falls far lower.
+TOM_REPETITIVE_RATIO = 0.02
 LONGPROC_LEVELS = {"out0.5k": ("0.5k", 1024), "out2k": ("2k", 4096), "out8k": ("8k", 12288)}
 
 
@@ -52,7 +55,7 @@ def pool(corpus: str, context: str) -> list[dict]:
 
 def context_tokens(context: str) -> int:
     from evals.infer_bench import corpora
-    return corpora.CONTEXTS[context]
+    return corpora.LENGTHS[context]
 
 
 # ---------------------------------------------------------------- MRCR
@@ -119,7 +122,8 @@ def longproc_rows(context: str) -> list[dict]:
     names = [f"longproc/{task}_{level}.parquet" for task in LONGPROC_TASKS]
     require(names)
     by_task = [[{"id": r["id"], "content": r["input_prompt"], "max_tokens": cap,
-                 "grade": {"kind": "longproc", "task": task, "reference": r["reference_output"], "group": task}}
+                 "grade": {"kind": "longproc", "task": task, "reference": r["reference_output"], "group": task},
+                 **({"repetitive_ratio": TOM_REPETITIVE_RATIO} if task == "tom_tracking" else {})}
                 for r in pq.read_table(datasets.ROOT / name, columns=["id", "input_prompt", "reference_output"]).to_pylist()]
                for task, name in zip(LONGPROC_TASKS, names)]
     return [t[i] for i in range(max(map(len, by_task))) for t in by_task if i < len(t)]

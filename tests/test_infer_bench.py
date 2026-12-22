@@ -254,7 +254,7 @@ def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path,
     assert q["kind"] == "score" and q["losses"] == 3 and q["delta"] < -30
     # RULER at 256k leaves room for the template and a 4,096-token answer in a 262,144-token window
     assert corpora.contexts("ruler", ("128k", "256k")) == ["128k", "256k"]
-    assert corpora.RULER_LENGTHS["256k"] + 4096 < 262144
+    assert corpora.LENGTHS["256k"] + 4096 < 262144
 
 
 @pytest.mark.parametrize("corpus,first,count,cap,kind", [
@@ -600,6 +600,14 @@ def test_quick_headline_runs_its_own_cells_and_gates_its_objective_at_l1(tmp_pat
     r = scorecard.rsi(root, {"verdict": "passed", "level": "L1"})
     assert r["valid"] and r["headline"] == head["version"] and r["objective"] == pytest.approx(10.0)
     assert not scorecard.rsi(root, None)["valid"]
+
+
+def test_an_item_may_carry_its_own_repetition_limit():
+    table = "".join(f"- Step {k}: (state) {{Ann location: pantry; key location: pantry's shelf; Ann sees key: True}}\n"
+                    for k in range(40))  # a correct tom_tracking-style trace: one state per step
+    assert metrics.flags(rec(0, 0.0, [[1.0, 1]], text=table)) == ["repetitive"]
+    assert metrics.flags(rec(0, 0.0, [[1.0, 1]], text=table, repetitive_ratio=0.02)) == []
+    assert metrics.flags(rec(0, 0.0, [[1.0, 1]], text="same step\n" * 400, repetitive_ratio=0.02)) == ["repetitive"]
 
 
 def test_a_refused_request_is_reported_as_the_engines_admission_limit():

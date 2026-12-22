@@ -63,7 +63,8 @@ def flags(rec: dict) -> list[str]:
     if not rec.get("chunks") or tokens(rec) == 0:
         out.append("empty")
     text = (rec.get("reasoning") or "") + (rec.get("text") or "")
-    if len(text) >= REPETITIVE_MIN_CHARS and len(zlib.compress(text.encode())) / len(text.encode()) < REPETITIVE_RATIO:
+    limit = rec.get("repetitive_ratio") or REPETITIVE_RATIO  # an item whose correct answer is repetitive carries its own
+    if len(text) >= REPETITIVE_MIN_CHARS and len(zlib.compress(text.encode())) / len(text.encode()) < limit:
         out.append("repetitive")
     return out
 
