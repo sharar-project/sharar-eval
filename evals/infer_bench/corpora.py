@@ -131,7 +131,10 @@ def ruler_rows(length: int) -> list[dict]:
         how = ("sharar-eval datasets fetch" if length in ruler2.LENGTHS.values()
                else f"sharar-eval ruler2 prepare --length {length}")
         raise SystemExit(f"infer-bench: {path} is missing; run `{how}`")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]  # not splitlines: the text holds U+2028
+    # Line by line, newline="\n": the 256K set is 1.2 GB, and on a GB10 the client shares memory with the engine
+    # (reading it whole tripled the peak). Not splitlines: the text holds U+2028.
+    with open(path, encoding="utf-8", newline="\n") as f:
+        return [json.loads(line) for line in f if line.strip()]
 
 
 @lru_cache(maxsize=None)
