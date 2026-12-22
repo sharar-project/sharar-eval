@@ -580,6 +580,35 @@ def test_rsi_objective_is_the_weighted_geomean_only_when_every_gate_holds(tmp_pa
     assert written["valid"] and written["gate"]["badge"] == "@L2" and written["split"] == "hidden"
 
 
+def test_quick_headline_runs_its_own_cells_and_gates_its_objective_at_l1(tmp_path, no_key):
+    from evals.infer_bench import scorecard
+    quick = spec.build("quick")
+    head = spec.HEADLINES["quick"]
+    assert [tuple(c.split()) for c in quick.cells] == [(c["corpus"], c["context"], c["dispatch"]) for c in head["cells"]]
+    assert quick.duration == head["duration"] and quick.digest() != spec.build("standard").digest()
+    meta = {"spec": quick.as_dict()}  # rsi-quick is the same cells on the hidden split, which needs the key
+    assert scorecard.headline_for(meta) is head and scorecard.headline_for({"spec": {}}) is spec.HEADLINE
+    assert scorecard.rsi_levels(head) == ("L1", "L2", "L3") and scorecard.rsi_levels(spec.HEADLINE) == ("L2", "L3")
+
+    root = tmp_path / "rq"
+    (root / "cells").mkdir(parents=True)
+    (root / "run.json").write_text(json.dumps({"spec_hash": "h", "engine": "hibana", "model": "m", "engine_version": "v1",
+                                               "spec": {**meta["spec"], "split": "hidden"}}))
+    for c in scorecard.headline(head):
+        (root / "cells" / c["cell"]).mkdir()
+        (root / "cells" / c["cell"] / "cell.json").write_text(json.dumps({"cell": c["cell"], "steady_tps": 10.0}))
+    r = scorecard.rsi(root, {"verdict": "passed", "level": "L1"})
+    assert r["valid"] and r["headline"] == head["version"] and r["objective"] == pytest.approx(10.0)
+    assert not scorecard.rsi(root, None)["valid"]
+
+
+def test_a_refused_request_is_reported_as_the_engines_admission_limit():
+    recs = [rec(0, 0.0, [[1.0, 1], [2.0, 1]]), {**rec(1, 0.0, []), "error": "HTTPError: HTTP Error 429: Too Many Requests"},
+            {**rec(1, 0.0, []), "error": "URLError: connection reset"}]
+    reasons = metrics.guard(recs)[1]
+    assert reasons[0] == "1 requests failed" and "1 requests refused (HTTP 429)" in reasons[1]
+
+
 def test_poisson_schedule_is_seeded_and_the_cap_bounds_what_is_in_flight(server):
     from evals.infer_bench import openloop
     a = openloop.schedule(4.0, 400, "0:chat-short-poisson4")

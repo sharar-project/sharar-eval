@@ -53,10 +53,19 @@ class Spec:
         return "sha256:" + hashlib.sha256(blob).hexdigest()[:16]
 
 
-HEADLINE = json.loads((Path(__file__).parents[1] / "workloads" / "headline_v1.json").read_text())
-STANDARD = {"corpus": tuple(dict.fromkeys(c["corpus"] for c in HEADLINE["cells"])),
-            "cells": tuple(f"{c['corpus']} {c['context']} {c['dispatch']}" for c in HEADLINE["cells"]),
-            "corpus_fields": HEADLINE["corpus_fields"]}
+HEADLINES = {name: json.loads((Path(__file__).parents[1] / "workloads" / f"headline{suffix}_v1.json").read_text())
+             for name, suffix in (("standard", ""), ("quick", "_quick"))}
+HEADLINE = HEADLINES["standard"]
+
+
+def headline_preset(head: dict) -> dict:
+    """The preset that runs exactly a headline's cells."""
+    return {"corpus": tuple(dict.fromkeys(c["corpus"] for c in head["cells"])),
+            "cells": tuple(f"{c['corpus']} {c['context']} {c['dispatch']}" for c in head["cells"]),
+            "corpus_fields": head["corpus_fields"], **({"duration": head["duration"]} if "duration" in head else {})}
+
+
+STANDARD, QUICK = headline_preset(HEADLINES["standard"]), headline_preset(HEADLINES["quick"])
 
 PRESETS = {
     "smoke": {"corpus": ("code", "chat"), "dispatch": ("closed:1", "closed:4"), "requests_per_stream": 2},
@@ -87,6 +96,9 @@ PRESETS = {
     # The scorecard's headline cells (evals/workloads/headline_v1.json); rsi runs them on the hidden split.
     "standard": STANDARD,
     "rsi": {**STANDARD, "split": "hidden"},
+    # The quick headline (headline_quick_v1.json): an RSI inner loop, gated at L1.
+    "quick": QUICK,
+    "rsi-quick": {**QUICK, "split": "hidden"},
 }
 
 

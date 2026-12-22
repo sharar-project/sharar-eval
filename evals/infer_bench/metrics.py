@@ -73,7 +73,11 @@ def guard(recs: list[dict], more: dict[int, list[str]] | None = None) -> tuple[d
     reference checks) and the reasons it makes the cell invalid."""
     flagged = {i: f for i, r in enumerate(recs) if (f := flags(r) + (more or {}).get(i, []))}
     failed = sum(1 for f in flagged.values() if "error" in f)
-    reasons = [f"{failed} requests failed"] if failed else []
+    # A 429 is the engine's admission limit, not a fault: the cell asks for more in flight than the server queues.
+    refused = sum(1 for r in recs if "429" in str(r.get("error") or ""))
+    reasons = [f"{failed - refused} requests failed"] if failed - refused else []
+    if refused:
+        reasons.append(f"{refused} requests refused (HTTP 429): the engine queues fewer than this cell keeps in flight")
     if len(flagged) > INVALID_SHARE * len(recs):
         reasons.append(f"{len(flagged)} of {len(recs)} replies flagged")
     return flagged, reasons

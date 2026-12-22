@@ -1,9 +1,11 @@
-"""The scorecard and the RSI objective, over the headline cells of evals/workloads/headline_v1.json.
+"""The scorecard and the RSI objective, over the headline cells of evals/workloads/headline_v1.json (standard, gated at
+L2) or headline_quick_v1.json (quick, an inner loop gated at L1), whichever cells the run ran.
 
     sharar-eval infer-bench run --url URL --preset standard --engine hibana --engine-version V --out runs/ib/std
     sharar-eval infer-bench scorecard runs/ib/std [--gate GATE]
     sharar-eval infer-bench run --url URL --preset rsi --engine hibana --engine-version V --out runs/ib/rsi
     sharar-eval infer-bench rsi runs/ib/rsi --gate GATE [--baseline runs/ib/rsi-main]
+    sharar-eval infer-bench run --url URL --preset rsi-quick --engine hibana --engine-version V --out runs/ib/rq
 
 The scorecard is no single number: per headline cell the steady and per-request tok/s, tau, TTFT p50 and a badge,
 "@L1" to "@L3" (the level the configuration's gate passed), "not graded" (no gate, or one for another configuration),
@@ -23,7 +25,8 @@ scored run's, else the run is not graded.
 - `objective_kind`: "geomean_tps" (the weighted geometric mean of steady tok/s) or "geomean_ratio" (of each cell's
   ratio to the baseline's)
 - `objective`: that number, or null unless every headline cell is valid, the run is on the hidden split, the baseline
-  (when given) is a valid run of the same spec, and the gate passed at L2 or better
+  (when given) is a valid run of the same spec, and the gate passed at the headline's level or better (standard L2,
+  quick L1)
 - `valid`: objective is not null; `reasons`: why not, empty when valid
 """
 from __future__ import annotations
@@ -38,13 +41,23 @@ VERSION = "infer-bench-rsi-v1"
 PASS = ("passed", "lossless", "not worse")
 REJECT = ("rejected", "worse")
 GRADED_LEVELS = ("L1", "L2", "L3")  # L0 locates damage but decides nothing alone
-RSI_LEVELS = ("L2", "L3")
 
 
 def headline(head: dict | None = None) -> list[dict]:
     """The headline cells, each with the cell name `infer-bench run` gives it."""
     from evals.infer_bench.run import cell_name
     return [{**c, "cell": cell_name(c["corpus"], c["context"], c["dispatch"])} for c in (head or specs.HEADLINE)["cells"]]
+
+
+def headline_for(meta: dict) -> dict:
+    """The headline whose cells the run ran (quick or standard); standard when it ran neither exactly."""
+    cells = list(meta.get("spec", {}).get("cells") or [])
+    return next((h for h in specs.HEADLINES.values() if cells == list(specs.headline_preset(h)["cells"])), specs.HEADLINE)
+
+
+def rsi_levels(head: dict) -> tuple[str, ...]:
+    """The gate levels an RSI objective accepts: the headline's gate_level or better (standard: L2)."""
+    return GRADED_LEVELS[GRADED_LEVELS.index(head.get("gate_level", "L2")):]
 
 
 def load_gate(path: str | Path | None) -> tuple[dict | None, Path | None]:
@@ -93,16 +106,17 @@ def cell_reasons(s: dict | None) -> list[str]:
 
 def scorecard(run_dir: Path, gate: dict | None = None) -> dict:
     meta, got = load(run_dir)
+    head = headline_for(meta)
     badge, why = gate_badge(gate, meta)
     rows = []
-    for c in headline():
+    for c in headline(head):
         s = got.get(c["cell"])
         reasons = cell_reasons(s)
         rows.append({"cell": c["cell"], "weight": c["weight"], "steady_tps": (s or {}).get("steady_tps"),
                      "per_request_tps_p50": (s or {}).get("per_request_tps_p50"),
                      "tau": ((s or {}).get("spec") or {}).get("accept_length"), "ttft_p50_s": (s or {}).get("ttft_p50_s"),
                      "badge": badge if not reasons else ("not run" if s is None else "INVALID"), "reasons": reasons})
-    return {"headline": specs.HEADLINE["version"], "run": str(run_dir), "engine": meta.get("engine"),
+    return {"headline": head["version"], "run": str(run_dir), "engine": meta.get("engine"),
             "engine_version": meta.get("engine_version"), "model": meta.get("model"),
             "split": meta.get("spec", {}).get("split", "public"), "badge": badge, "gate_reasons": why, "cells": rows}
 
@@ -129,17 +143,19 @@ def rsi(run_dir: Path, gate: dict | None = None, gate_path: Path | None = None, 
     meta, got = load(run_dir)
     sp = meta.get("spec", {})
     base_meta, base = load(baseline) if baseline else (None, {})
+    head = headline_for(meta)
+    levels = rsi_levels(head)
     badge, why = gate_badge(gate, meta)
     reasons = []
     if sp.get("split") != "hidden":
         reasons.append("the run is not on the hidden split")
-    if badge.lstrip("@") not in RSI_LEVELS:
-        reasons.append(f"accuracy {badge}, not L2 or better" + (f": {'; '.join(why)}" if why else "")
-                       + (" (gate --level auto --min-level L2 runs L2)" if badge == "@L1" else ""))
+    if badge.lstrip("@") not in levels:
+        reasons.append(f"accuracy {badge}, not {levels[0]} or better" + (f": {'; '.join(why)}" if why else "")
+                       + (f" (gate --level auto --min-level {levels[0]} runs {levels[0]})" if badge.startswith("@") else ""))
     if base_meta and base_meta.get("spec_hash") != meta.get("spec_hash"):
         reasons.append("the baseline is a run of another spec")
     cells = []
-    for c in headline():
+    for c in headline(head):
         s, b = got.get(c["cell"]), base.get(c["cell"]) if baseline else None
         bad = cell_reasons(s) + ([f"baseline: {r}" for r in cell_reasons(b)] if baseline else [])
         steady, base_steady = (s or {}).get("steady_tps"), (b or {}).get("steady_tps")
@@ -149,7 +165,7 @@ def rsi(run_dir: Path, gate: dict | None = None, gate_path: Path | None = None, 
         reasons += [f"{c['cell']}: {r}" for r in bad]
     key = "ratio" if baseline else "steady_tps"
     objective = None if reasons else round(geomean([c[key] for c in cells], [c["weight"] for c in cells]), 4)
-    return {"version": VERSION, "headline": specs.HEADLINE["version"], "run": str(run_dir),
+    return {"version": VERSION, "headline": head["version"], "run": str(run_dir),
             "spec_hash": meta.get("spec_hash"), "split": sp.get("split", "public"), "split_key": sp.get("split_key"),
             "engine": meta.get("engine"), "engine_version": meta.get("engine_version"), "model": meta.get("model"),
             "gate": {"path": str(gate_path) if gate_path else None, "level": gate.get("level"),
