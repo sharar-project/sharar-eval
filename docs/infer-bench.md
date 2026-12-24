@@ -45,6 +45,43 @@ so it cannot see speculative decoding.
 One suite that covers the pain points met while building Hibana (Sharar): lossless methods, lossy methods and
 cross-engine comparison, and that can drive recursive self-improvement (RSI) of an engine without being gamed.
 
+## The scored run
+
+`--preset core` is the benchmark; every other preset is a diagnostic that says where time goes and never enters the
+score. It holds to three rules.
+
+- **Minimal.** Five tasks, one run, one number: code with one user (HumanEval and MBPP), math in eleven languages with
+  four, sampled reasoning with four (MMLU-Pro, thinking on), a cold 32K prompt (RULER) and the turns of eight agent
+  sessions open at once (the prefix cache).
+- **Informative.** The score is how much sooner the same questions are answered than by a fixed reference, with its 95%
+  interval, per task and in all. Accuracy on those same answers `holds`, is `worse`, or is `unclear` when the run is too
+  small to rule out a loss of 2 points; only `holds` gives a score. The engine's settings that differ from the
+  reference's are listed.
+- **Not hackable.** What each rule closes:
+
+| Way to a higher number | Why it fails |
+|---|---|
+| Report more tokens than were sent | No token count enters the score |
+| Write more easy text, or reason at length | Longer answers take longer |
+| Answer carefully when graded, cut corners when timed | They are the same requests |
+| Fail, drop or cut short the slow questions | A failed or missing request refuses the run; a cut answer is wrong |
+| Lose a little accuracy in each of many changes | The reference is fixed, so the losses add up against one 2-point limit |
+| Pick a slow reference, or edit its log | `anchor` sets one per model, with the hash of its logs, and does not replace it |
+| Change the engine between tasks | Its own account of its settings is read before and after |
+| Tune on the items that count | They are the hidden split; the agent has the public one |
+
+Two gaps are left. The datasets are public, so an engine could carry their answers: read the agent's diff. And the agent
+turns are not split, as there are eight sessions, and are graded for a well-formed call only.
+
+```
+sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/ref   # on `exact`
+sharar-eval infer-bench anchor runs/ib/ref
+sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/x
+sharar-eval infer-bench score runs/ib/x
+```
+
+The counts in `evals/workloads/core_v1.json` are a first guess, to be set from the noise of repeated runs.
+
 ## Principles
 
 1. **Real text only.** No random-token inputs: a drafter's speed depends on the text it drafts.

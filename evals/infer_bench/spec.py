@@ -66,9 +66,12 @@ def headline_preset(head: dict) -> dict:
             **{k: head[k] for k in ("duration", "requests", "requests_per_stream", "min_requests") if k in head}}
 
 
+CORE = headline_preset(json.loads((Path(__file__).parents[1] / "workloads" / "core_v1.json").read_text()))
 STANDARD, QUICK = headline_preset(HEADLINES["standard"]), headline_preset(HEADLINES["quick"])
 
 PRESETS = {
+    # The scored run (core.py): every answer timed and graded. The presets after it are diagnostics.
+    "core": CORE,
     "smoke": {"corpus": ("code", "chat"), "dispatch": ("closed:1", "closed:4"), "requests_per_stream": 2},
     "speed": {"corpus": ("chat", "prose", "code", "math", "ruler", "code-long"), "context": ("8k", "32k", "128k"),
               "dispatch": ("closed:1", "closed:4", "closed:16")},

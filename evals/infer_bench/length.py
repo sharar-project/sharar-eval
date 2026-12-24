@@ -32,11 +32,17 @@ def paired(base: list[dict], cand: list[dict]) -> dict | None:
         return None
     n = len(pairs)
     tb, tc = ([metrics.tokens(p[k]) for p in pairs] for k in (0, 1))
-    mb, mc = sum(tb) / n, sum(tc) / n
-    var = sum((c / mc - b / mb) ** 2 for b, c in zip(tb, tc)) / n / max(1, n - 1)
-    return {"n": n, "base": mb, "cand": mc, **interval(math.log(mc / mb), var), "log_var": var,
+    return {"n": n, "base": sum(tb) / n, "cand": sum(tc) / n, **ratio(tb, tc),
             "thinking": [sum(thinking_tokens(p[k]) for p in pairs) / n for k in (0, 1)],
             "capped": [sum(p[k].get("finish") == "length" for p in pairs) for k in (0, 1)]}
+
+
+def ratio(base: list[float], cand: list[float]) -> dict:
+    """cand's total over base's, paired, with its 95% interval and the variance of its logarithm."""
+    n = len(base)
+    mb, mc = sum(base) / n, sum(cand) / n
+    var = sum((c / mc - b / mb) ** 2 for b, c in zip(base, cand)) / n / max(1, n - 1)
+    return {**interval(math.log(mc / mb), var), "log_var": var}
 
 
 def interval(log_ratio: float, var: float) -> dict:

@@ -1037,3 +1037,91 @@ def test_baselines_are_found_by_spec_hash_only(server, tmp_path):
     (tmp_path / "other/cells/chat-short-closed1/cell.json").unlink()
     with pytest.raises(SystemExit, match="unfinished"):
         baselines.save(store, tmp_path / "other")
+
+
+def core_run(root, seconds=2.0, wrong=(), server=None, n=120, edit=None):
+    """A finished core run: n numbered questions a task, each taking `seconds`, those in `wrong` answered wrongly."""
+    s = spec.build("core")
+    cells = {}
+    for name in (run.cell_name(*c.split()) for c in s.cells):
+        cells[name] = (10.0, [{"index": i, "stream": 0, "item": f"q{i}", "prompt_sha256": f"{name}{i}", "sent": 10.0 * i,
+                               "done": 10.0 * i + seconds * (1 + i % 3), "chunks": [[10.0 * i + 1, 5]], "reasoning": "",
+                               "text": f"Answer: {8 if i in wrong else 7}", "usage": {"completion_tokens": 50}, "finish": "stop",
+                               "error": None, "grade": {"kind": "number", "gold": "7"}} for i in range(n)])
+    if edit:
+        edit(cells)
+    write_run(root, s.digest(), cells, s.as_dict())
+    server = server or {"engine": "e", "config": {"profile": "exact"}}
+    meta = json.loads((root / "run.json").read_text())
+    (root / "run.json").write_text(json.dumps({**meta, "server": server, "server_after": server}))
+    return root
+
+
+def test_the_score_is_the_time_to_the_same_answers_and_only_when_accuracy_holds(tmp_path, no_key):
+    from evals.infer_bench import core
+    store, ref = tmp_path / "store", core_run(tmp_path / "ref")
+    with pytest.raises(SystemExit, match="no reference"):
+        core.score(ref, store)
+    core.set_anchor(ref, store)
+    assert core.score(ref, store)["score"] == 1.0
+    fast = core.score(core_run(tmp_path / "fast", 1.0, server={"engine": "e", "config": {"profile": "fast"}}), store)
+    assert fast["score"] == pytest.approx(2.0) and fast["settings"] == {"config.profile": ["exact", "fast"]}
+    worse = core.score(core_run(tmp_path / "worse", 1.0, wrong=range(0, 120, 20)), store)  # 5 points in every task
+    assert worse["verdict"] == "worse" and worse["score"] is None and worse["speedup"]["ratio"] == pytest.approx(2.0)
+    few = {"n": 20}  # one wrong answer of twenty in one task: not worse, not shown to hold either
+    small = tmp_path / "small"
+    core.set_anchor(core_run(tmp_path / "ref20", **few), small)
+    one = lambda cells: next(iter(cells.values()))[1][0].update(text="Answer: 8")  # noqa: E731
+    unclear = core.score(core_run(tmp_path / "one", 1.0, edit=one, **few), small)
+    assert unclear["verdict"] == "unclear" and unclear["score"] is None
+
+
+def test_ways_to_raise_the_score_without_a_faster_engine_do_not(tmp_path, no_key):
+    from evals.infer_bench import core
+    store, ref = tmp_path / "store", core_run(tmp_path / "ref")
+    core.set_anchor(ref, store)
+    each = lambda f: lambda cells: [f(r) for _, recs in cells.values() for r in recs]  # noqa: E731
+    k = iter(range(100))
+    go = lambda **kw: core.score(core_run(tmp_path / f"r{next(k)}", **kw), store)  # noqa: E731
+    # reporting ten times the tokens; answering at more length
+    assert go(edit=each(lambda r: r["usage"].update(completion_tokens=500)))["score"] == 1.0
+    assert go(edit=each(lambda r: r.update(done=r["done"] + 2.0, usage={"completion_tokens": 100})))["score"] < 0.8
+    # failing or dropping the slow questions; cutting them short
+    slow = lambda r: r["index"] % 3 == 2  # noqa: E731
+    assert go(edit=each(lambda r: slow(r) and r.update(error="HTTP 500", done=r["sent"])))["verdict"] == "refused"
+    def drop(cells):
+        for _, recs in cells.values():
+            recs[:] = [r for r in recs if not slow(r)]
+    assert go(edit=drop)["verdict"] == "refused"
+    assert go(edit=each(lambda r: slow(r) and r.update(text="", done=r["sent"] + 0.1)))["verdict"] == "worse"
+    # other prompts than the reference's
+    assert go(edit=each(lambda r: r.update(prompt_sha256="easier")))["verdict"] == "refused"
+    # leaving a task out, or changing the engine's settings on the way
+    assert go(edit=lambda cells: cells.pop(next(iter(cells))))["verdict"] == "refused"
+    late = core_run(tmp_path / "late", 1.0)
+    meta = json.loads((late / "run.json").read_text())
+    (late / "run.json").write_text(json.dumps({**meta, "server_after": {"engine": "e", "config": {"profile": "fast"}}}))
+    assert "settings changed" in core.score(late, store)["reasons"][0]
+    # an easier reference, or an edited one
+    with pytest.raises(SystemExit, match="already names the reference"):
+        core.set_anchor(late := core_run(tmp_path / "slowref", 9.0), store)
+    log = ref / "cells/programs-short-closed1/requests.jsonl"
+    log.write_text(log.read_text().replace('"done": 2.0', '"done": 90.0'))
+    with pytest.raises(SystemExit, match="logs changed"):
+        core.score(late, store)
+
+
+def test_core_runs_end_to_end_and_its_agent_turns_share_a_prefix(server, tmp_path, no_key):
+    from evals.infer_bench import core, corpora
+    try:
+        corpora.items("agent-turns", "short", 1, "t"), corpora.items("mmlupro-sampled", "short", 1, "t"), corpora.items("ruler", "32k", 1, "t")
+        corpora.items("programs", "short", 1, "t"), corpora.items("mgsm", "short", 1, "t")
+    except SystemExit:
+        pytest.skip("a core dataset is not on this machine")
+    out, store = tmp_path / "run", tmp_path / "store"
+    assert run.main(["run", "--url", server, "--preset", "core", "--engine", "hibana", "--out", str(out)]) == 0
+    assert run.main(["anchor", str(out), "--baselines", str(store)]) == 0
+    assert run.main(["score", str(out), "--baselines", str(store)]) == 0
+    assert json.loads((out / "score.json").read_text())["score"] == 1.0
+    cells = run.load_cells(out)
+    assert cells["agent-turns-short-closed1"]["cached_share"] > 0.3 and cells["programs-short-closed1"]["cached_share"] == 0

@@ -267,6 +267,9 @@ def run(args) -> int:
         cell.mkdir(parents=True, exist_ok=True)
         s = run_cell(args, spec, model, tag, corpus, context, dispatch, cell)
         print(row(s), flush=True)
+    # what the engine says of itself once more: a run whose settings changed on the way is not one configuration's
+    done = json.loads(path.read_text())
+    path.write_text(json.dumps({**done, "server_after": bench.describe(args.url, args.engine)}, indent=1) + "\n")
     if args.save_baseline:
         from evals.infer_bench import baselines
         print(f"baseline stored at {baselines.save(store(args), out)}")
@@ -595,7 +598,8 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
-    from evals.infer_bench import gate, hidden
+    from evals.infer_bench import core, gate, hidden
+    core.add_parser(sub)
     gate.add_parser(sub)
     hidden.add_parser(sub)
     args = ap.parse_args(argv)

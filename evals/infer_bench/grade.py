@@ -117,7 +117,7 @@ def stated_power(preset: dict) -> dict | None:
             "missing": missing}
 
 
-def grade_cell(cell: Path) -> dict | None:
+def grade_cell(cell: Path, write: bool = True) -> dict | None:
     recs = [json.loads(line) for line in (cell / "requests.jsonl").read_text().splitlines() if line.strip()]
     graded = [r for r in recs if r.get("grade")]
     if not graded:
@@ -143,7 +143,8 @@ def grade_cell(cell: Path) -> dict | None:
            "by_group": {g: round(sum(v for x, v in zip(items, values) if x["group"] == g) /
                                  sum(1 for x in items if x["group"] == g), 2) for g in groups},
            "items": items}
-    (cell / "grades.json").write_text(json.dumps(out, indent=1) + "\n")
+    if write:
+        (cell / "grades.json").write_text(json.dumps(out, indent=1) + "\n")
     return out
 
 

@@ -31,13 +31,16 @@ VARIANTS = {  # corpus -> (the corpus whose items and hidden split it takes, the
     "mmlupro-sampled": ("mmlupro", {"thinking": "on", "sampling": SAMPLED}),
     "gpqa-sampled": ("gpqa", {"thinking": "on", "sampling": SAMPLED}),
 }
-CORPORA = ("mbpp", "mmlupro", "gpqa", "ifeval", "ifbench", "wmt", "math500", "multilingual", "toolcall", *VARIANTS)
+CORPORA = ("mbpp", "mmlupro", "gpqa", "ifeval", "ifbench", "wmt", "math500", "multilingual", "toolcall", "programs", "agent-turns",
+           *VARIANTS)
 UNGRADED = ("multilingual",)
+UNSPLIT = ("agent-turns",)  # eight public sessions: a hidden fifth would be one or two
 ABOUT = {"mbpp": "MBPP, as sharar-eval accuracy", "mmlupro": "MMLU-Pro, as sharar-eval hard",
          "gpqa": "GPQA Diamond, as sharar-eval hard (gated: HF_TOKEN)", "ifeval": "IFEval, as sharar-eval hard",
          "ifbench": "IFBench, as sharar-eval hard", "wmt": "WMT24++, chrF++ 0-100, as sharar-eval hard",
          "math500": "MATH-500, boxed answer, as sharar-eval tts", "multilingual": "MGSM and WMT24++ in turn, speed only",
          "toolcall": "agentperf-local turns sent with their tools, a well-formed call",
+         "programs": "HumanEval and MBPP in turn", "agent-turns": "toolcall's turns, each session under one tag: the prefix cache",
          "mmlupro-think": "MMLU-Pro, greedy", "mmlupro-sampled": f"MMLU-Pro, sampled at {SAMPLED}",
          "gpqa-sampled": f"GPQA Diamond, sampled at {SAMPLED} (gated: HF_TOKEN)"}
 THINKING = {"math500": "on", **{name: fields["thinking"] for name, (_, fields) in VARIANTS.items()}}  # corpus -> its thinking unless the spec sets one
@@ -101,6 +104,12 @@ def rows(corpus: str) -> list[dict]:
         return [{k: v for k, v in r.items() if k != "grade"} for r in both]
     if corpus == "toolcall":
         return toolcall_rows()
+    if corpus == "agent-turns":
+        return [{**r, "tag": r["grade"]["group"]} for r in toolcall_rows()]
+    if corpus == "programs":
+        from evals.infer_bench import corpora
+        both = (corpora.graded_rows("humaneval"), rows("mbpp"))
+        return [r[i] for i in range(max(map(len, both))) for r in both if i < len(r)]
     raise SystemExit(f"infer-bench: unknown corpus {corpus!r}")
 
 
