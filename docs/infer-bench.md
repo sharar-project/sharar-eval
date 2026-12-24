@@ -171,7 +171,7 @@ d = 5%, `compare` at the d it observed); the lossless floor stays the interval h
 | Level | Contents | Cost (Flash-Next, 4 streams) |
 |---|---|---|
 | L0 | Distribution distance over HTTP (`top_logprobs`): KL divergence and argmax agreement on frozen prompts, per domain | Minutes; locates damage, decides nothing alone |
-| L1 Quick | GSM8K first 300, HumanEval, MGSM 24 per language, needles at 16K and 64K | ~30 min |
+| L1 Quick | GSM8K first 300, HumanEval, MGSM 24 per language, needles at 16K and 64K | 26 min |
 | L2 Basic | Full GSM8K, MBPP, MGSM, plus MMLU-Pro and IFEval | ~4-6 h |
 | L3 Hard | GPQA Diamond, RULER v2 at 32K and 128K, MRCR, LongProc, live agentic tasks | 1-2 days |
 
@@ -206,15 +206,16 @@ runs L2 even after a decisive L1 unless L1 rejected.
 
 | Stage | You changed | Command | Time | Answers |
 |---|---|---|---|---|
-| Inner loop | A kernel or fusion | `infer-bench run --preset smoke` (code and chat, 1 and 4 in flight) | ~5 min | Speed and tau on short prompts; `l0` where the engine has `logprobs` |
+| Inner loop | A kernel or fusion | `infer-bench run --preset smoke` (code and chat, 1 and 4 in flight) | 2 min | Speed and tau on short prompts; `l0` where the engine has `logprobs` |
+| RSI inner loop | Whatever the agent changes | `--preset quick` (nine headline cells at shorter contexts), or `rsi-quick` on the hidden split, then `infer-bench rsi RUN --gate GATE` | 15 min | The headline objective, gated at L1; confirm at L2 with `standard` or `rsi` before accepting a change |
 | Speed | Anything, quality assumed | `infer-bench run --preset speed --reference RUN` | ~2-4 h | tok/s, TTFT and tau for every corpus x context (8K-128K) x concurrency (1-16), in the steady-state window; degenerate cells invalid, also against main's run |
-| Drafter | The proposer or its training | `--preset drafter` (code, math, RULER, CPython x 8K-128K x 1 request, tau) | ~1-2 h | Where tau drops, cell by cell against main |
-| Long context | Attention, KV layout | `--preset long` (RULER, CPython, MRCR, LongProc at 8K-256K, 1 request) | ~2-4 h | tok/s, TTFT and tau at long context; graded afterwards |
-| Scheduler | Batching or admission | `--preset scheduler` (`closed:1..64`), then `--dispatch poisson:RATE/MAX` | ~1 h | Steady-state throughput and tail latency |
+| Drafter | The proposer or its training | `--preset drafter` (code, math, RULER, CPython x 8K-128K x 1 request, tau) | 30 min | Where tau drops, cell by cell against main |
+| Long context | Attention, KV layout | `--preset long` (RULER, CPython, MRCR, LongProc at 8K-256K, 1 request) | 70 min | tok/s, TTFT and tau at long context; graded afterwards |
+| Scheduler | Batching or admission | `--preset scheduler` (`closed:1..64`), then `--dispatch poisson:RATE/MAX` | 15 min | Steady-state throughput and tail latency |
 | Cache | Eviction, offload, prefix sharing | `infer-bench record` once, then `--preset cache` (sessions at 0.5-4x capacity) and `--preset pressure` | ~2-4 h | Hit rate, recompute, TTFT per turn, quality under load |
 | Lossy option | Quantization, relaxed acceptance | `infer-bench gate --url BASE --candidate-url CAND --method M --level auto` | 30 min to 2 days | Lossless, passed at a level, rejected or incomplete |
-| Release | Everything | `--preset standard --engine E`, then `infer-bench scorecard RUN --gate GATE` | ~8-12 h | The scorecard, every headline cell badged by accuracy level |
-| RSI loop | Whatever the agent changes | `--preset rsi` (the headline cells on the hidden split), then `infer-bench rsi RUN --gate GATE` | ~1 h | One JSON result: the objective and whether the gates passed |
+| Release | Everything | `--preset standard --engine E`, then `infer-bench scorecard RUN --gate GATE` | 39 min, and the gate's own time | The scorecard, every headline cell badged by accuracy level |
+| RSI loop | Whatever the agent changes | `--preset rsi` (the headline cells on the hidden split), then `infer-bench rsi RUN --gate GATE` | 39 min | One JSON result: the objective and whether the gates passed |
 
 ```
 sharar-eval infer-bench run --url URL --preset drafter --corpus mrcr --context 64k,256k --sampling model-card --out runs/x
@@ -222,6 +223,10 @@ sharar-eval infer-bench run --url URL --corpus recorded:runs/rec/claude-code --d
 sharar-eval infer-bench grade runs/x
 sharar-eval infer-bench compare runs/main runs/x      # paired speed, tau and quality on the cells both runs have
 ```
+
+The times without a `~` are measured: Flash-Next `--fast` on one GB10 (the scheduler on `--throughput`), 8 requests a
+cell at 1 in flight. RULER and CPython at 256K take 12-13 minutes a cell. Of the hard corpora at 4 in flight, MBPP
+takes 6 minutes, IFEval 15, GPQA 39 and MMLU-Pro 95; grading all four takes seconds.
 
 ## The scorecard
 
@@ -283,9 +288,9 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 
 | # | Change | Status | Today |
 |---|---|---|---|
-| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `infer-bench --corpus ruler` times RULER v2's sets at 8k-256k and `grade` scores them from the log. 256k is a 257,024-token set, so the prompt and a 4,096-token answer fit a 262,144-token window. Missing: that set is neither generated nor pinned (`sharar-eval ruler2 prepare --length 257024`, over 10 minutes) |
-| C2 | MRCR, graded and timed | exists | `infer-bench --corpus mrcr`: OpenAI MRCR (openai/mrcr@f4c69fa, 2/4/8 needles) sent as its own multi-turn messages at 8k-256k, about 300 items a context (prompt and answer in (C/2, C] tokens of the pinned tokenizer, needle counts in turn), output capped at 2,048. Graded from the log by MRCR's rule (0 unless the reply starts with the code, else the SequenceMatcher ratio). Run on the mock server only; not yet on a GB10 |
-| C3 | LongProc, graded and timed | partial | `infer-bench --corpus longproc`: PrincetonPLI/LongProc@44680d4's html_to_tsv, path_traversal and tom_tracking in turn at out0.5k / out2k / out8k (500 / 589 / 520 items; caps 1,024 / 4,096 / 12,288), graded from the log by a port of LongProc's evaluators (html_to_tsv matches upstream on 4,854 perturbed replies). Missing: pseudo_to_code (compiles C++), countdown (its checker evals the reply), travel_planning. Run on the mock server only |
+| C1 | Speed on RULER v2 prompts, and RULER at 256K | partial | `infer-bench --corpus ruler` times RULER v2's sets at 8k-256k and `grade` scores them from the log. 256k is a 257,024-token set, so the prompt and a 4,096-token answer fit a 262,144-token window. Run on a GB10. Missing: that set is not pinned (`sharar-eval ruler2 prepare --length 257024` makes it, over 10 minutes) |
+| C2 | MRCR, graded and timed | exists | `infer-bench --corpus mrcr`: OpenAI MRCR (openai/mrcr@f4c69fa, 2/4/8 needles) sent as its own multi-turn messages at 8k-256k, about 300 items a context (prompt and answer in (C/2, C] tokens of the pinned tokenizer, needle counts in turn), output capped at 2,048. Graded from the log by MRCR's rule (0 unless the reply starts with the code, else the SequenceMatcher ratio). Run on a GB10 at 8k-256k |
+| C3 | LongProc, graded and timed | partial | `infer-bench --corpus longproc`: PrincetonPLI/LongProc@44680d4's html_to_tsv, path_traversal and tom_tracking in turn at out0.5k / out2k / out8k (500 / 589 / 520 items; caps 1,024 / 4,096 / 12,288), graded from the log by a port of LongProc's evaluators (html_to_tsv matches upstream on 4,854 perturbed replies). Missing: pseudo_to_code (compiles C++), countdown (its checker evals the reply), travel_planning. Run on a GB10 |
 | C4 | Long-context speed on more than one corpus | exists | `code-long` (CPython, 8k-256k, a 1,024-token walkthrough), `ruler` (8k-256k), `mrcr` (8k-256k) and `longproc` (out0.5k-out8k); the `long` preset runs all four at 8k, 32k, 128k and 256k with 1 request (RULER 256K needs its set made first, C1) |
 | C5 | Speed with thinking on across corpora | exists | `infer-bench`: each corpus sets its own thinking (on for math500, capped at 16,384 tokens; off for the rest), `--thinking on|off|server` overrides it for every corpus, and cell.json records it. `bench` still sends `enable_thinking: false`; `warm-decode` defaults to thinking on |
 | C6 | Multilingual speed cells (MGSM, WMT24++ prompts) | exists | `infer-bench --corpus multilingual`: MGSM and WMT24++ prompts in turn, each across its languages, for speed only; `mgsm` and `wmt` (chrF++) are the graded versions |
@@ -364,11 +369,11 @@ HIBANA_INFER_BENCH_HIDDEN_KEY=... sharar-eval infer-bench run --url URL --preset
 sharar-eval infer-bench rsi runs/ib/rsi --gate runs/ib/gate [--baseline runs/ib/rsi-main]
 ```
 
-These commands have run end to end against `evals/mock_server.py` (no GPU), except that the `speed` and `long`
-presets ran only as their corpora inside other runs (smoke, the gate's levels, standard) and model-card only from a
-local file: the mock's replies are not answers, so that checks the plumbing only. `--preset long` stops at RULER
-256K until `sharar-eval ruler2 prepare --length 257024` has made its set. Nothing added since the speed preset has run
-on a GB10 yet.
+Run on a GB10 (Flash-Next, Hibana): the `smoke`, `quick`, `standard`, `L1`, `drafter`, `long` and `scheduler` presets
+and MBPP, MMLU-Pro, IFEval and GPQA, with `grade` on their logs. The rest (`gate`, `l0`, `pressure`, `cache`, the hidden
+split, recorded traffic, model-card sampling) has run end to end only against `evals/mock_server.py`, whose replies are
+not answers: that checks the plumbing. `--preset long` needs the RULER 256K set, which `sharar-eval ruler2 prepare
+--length 257024` makes; on a GB10 do that with no engine running, as the two share memory.
 
 Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
 
@@ -378,6 +383,11 @@ Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
   to 3.5 tok/s.
 - The same configuration twice gives speed ratios of 1.04-1.11 at 40-80 requests a cell, and a few graded items flip
   (batch invariance): read speed with repeats and quality only paired.
+- Output caps cost accuracy: 38 of GPQA's 198 replies hit the 8,192-token cap and 2 of those were right, so its 68.2%
+  is 83.1% over the replies that finished. MMLU-Pro (96 of 1,400) and MBPP (27 of 500) lose less.
+- A profile's batch limit shows up as queueing: chat at 16 in flight on `--fast` is no faster than at 4 (229 against
+  223 tok/s) and waits 13 s for a first token. `--throughput` admits it: chat runs at 530 tok/s at 16
+  and 903 at 64, while code with a single request drops from 161 to 141.
 
 ## Order of work
 
@@ -386,10 +396,11 @@ Seen on a GB10 (Flash-Next `--fast`), which the design has to account for:
    reference guard built since, on the mock server only.*
 2. **Grading from the log and the levels** (Q1, Q2, Q4, Q5): L1-L3 with power and verdicts. *Built: L1-L3, grade
    for every graded corpus, compare, gate with escalation and required tasks, the baseline store. Remains: live
-   agentic tasks in L3, GPQA's gated download, a gate run on a GB10.*
+   agentic tasks in L3, a gate run on a GB10.*
 3. **Record and cache preset** (K1-K5). *Built, Anthropic traffic and capacity-relative sessions included. Remains:
    graded sessions for K5, open SWE trajectories (K2), a sweep on a GB10.*
-4. **Long-context corpora** (C2, C3) and L3. *MRCR and three of LongProc's six tasks built; RULER 256K not generated.*
+4. **Long-context corpora** (C2, C3) and L3. *MRCR and three of LongProc's six tasks built, and run on a GB10 with
+   RULER to 256K.*
 5. **Scorecard and RSI** (S1-S3), then **other engines** (E2-E4) and **power** (E3). *Built; the adapters unchecked
    against live SGLang, vLLM and llama.cpp; `logprobs` missing in Hibana for L0.*
 
