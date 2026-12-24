@@ -100,12 +100,15 @@ def trusted(checkout: Path, target: str) -> tuple[list[str], dict, str]:
             "print(json.dumps(p['env']))").format(t=target)
     path = f"{checkout / 'tools'}:{checkout}"
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("HIBANA_")}, "PYTHONPATH": path,
+           "PATH": f"{python.parent}:/usr/local/cuda/bin:{os.environ['PATH']}", "CUDA_HOME": "/usr/local/cuda",
+           "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
            "PYTHONDONTWRITEBYTECODE": "1", "TOKENIZERS_PARALLELISM": "false", "HF_HUB_OFFLINE": "1"}
     got = subprocess.run([python, "-c", plan], capture_output=True, text=True, env=env)
     if got.returncode:
         raise SystemExit(f"infer-bench: {checkout} does not resolve {target} exact:\n{got.stderr[-2000:]}")
     env.update(json.loads(got.stdout.splitlines()[-1]))
-    return [str(python), str(Path(__file__).with_name("damage_score.py"))], env, git(checkout, "rev-parse", "HEAD")
+    # -P: the scorer's own folder has a gate.py, which would hide the checkout's tools/gate
+    return [str(python), "-P", str(Path(__file__).with_name("damage_score.py"))], env, git(checkout, "rev-parse", "HEAD")
 
 
 def busy() -> str:
