@@ -598,8 +598,9 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
-    from evals.infer_bench import core, gate, hidden
+    from evals.infer_bench import core, damage, gate, hidden
     core.add_parser(sub)
+    damage.add_parser(sub)
     gate.add_parser(sub)
     hidden.add_parser(sub)
     args = ap.parse_args(argv)

@@ -1125,3 +1125,23 @@ def test_core_runs_end_to_end_and_its_agent_turns_share_a_prefix(server, tmp_pat
     assert json.loads((out / "score.json").read_text())["score"] == 1.0
     cells = run.load_cells(out)
     assert cells["agent-turns-short-closed1"]["cached_share"] > 0.3 and cells["programs-short-closed1"]["cached_share"] == 0
+
+
+def test_damage_rebuilds_the_replies_and_weighs_them_by_reply(server, tmp_path):
+    from evals.infer_bench import damage
+    run.main(["run", "--url", server, "--corpus", "mgsm,mmlupro-sampled", "--requests", "3", "--dispatch", "closed:1",
+              "--out", str(tmp_path / "x")])
+    work = damage.jobs(tmp_path / "x")
+    assert [j["thinking"] for j in work] == [False] * 3 + [True] * 3
+    assert work[3]["sampling"] == {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+    # one reply strays at half its tokens, two not at all: the interval is over replies, not over ten tokens
+    greedy = [{"tokens": 4, "values": [0.0, 1.0, 0.0, 3.0]}, {"tokens": 4, "values": [0.0] * 4}, {"tokens": 2, "values": [0.0] * 2}]
+    sampled = [{"tokens": 2, "values": [0.5, -0.5], "outside": 1}] * 3
+    cells = list(damage.summarize(work, greedy + sampled).values())
+    assert cells[0]["agreement"]["mean"] == pytest.approx(0.8) and cells[0]["regret"]["mean"] == pytest.approx(0.4)
+    assert cells[0]["agreement"]["ci95"][0] < 0.55
+    assert cells[1]["surprise"]["mean"] == 0 and cells[1]["outside"]["mean"] == pytest.approx(0.5)
+    log = tmp_path / "x" / "cells" / "mgsm-short-closed1" / "requests.jsonl"  # a prompt that is not the item's is refused
+    log.write_text(log.read_text().replace('"prompt_sha256": "', '"prompt_sha256": "0', 1))
+    with pytest.raises(SystemExit, match="cannot be made again"):
+        damage.jobs(tmp_path / "x")

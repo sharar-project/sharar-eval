@@ -72,6 +72,11 @@ STANDARD, QUICK = headline_preset(HEADLINES["standard"]), headline_preset(HEADLI
 PRESETS = {
     # The scored run (core.py): every answer timed and graded. The presets after it are diagnostics.
     "core": CORE,
+    # What `infer-bench damage` reads (damage.py): enough text to reject a lossy option in minutes, never to pass one.
+    "damage": {"corpus": ("programs", "mgsm", "mmlupro-sampled", "ruler"),
+               "cells": ("programs short closed:1", "mgsm short closed:4", "mmlupro-sampled short closed:4", "ruler 32k closed:1"),
+               "requests": {"programs": 40, "mgsm": 44, "mmlupro-sampled": 12, "ruler": 4},
+               "corpus_fields": {"mmlupro-sampled": {"max_tokens": 2048}}},
     "smoke": {"corpus": ("code", "chat"), "dispatch": ("closed:1", "closed:4"), "requests_per_stream": 2},
     "speed": {"corpus": ("chat", "prose", "code", "math", "ruler", "code-long"), "context": ("8k", "32k", "128k"),
               "dispatch": ("closed:1", "closed:4", "closed:16")},
