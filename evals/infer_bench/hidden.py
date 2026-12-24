@@ -103,8 +103,8 @@ def pools(wanted: tuple[str, ...] | None = None):
     """(name, rows or why they cannot load) of every pool a run draws from: each corpus at each context it supports,
     named "corpus context" as corpora.items names it, and the agent tasks ("agent sessions", as sessions.run_cell)."""
     from evals import agent_replay
-    from evals.infer_bench import corpora, sessions
-    names = [*corpora.SHORT, *corpora.GRADED, *corpora.LONG]
+    from evals.infer_bench import corpora, graded, sessions
+    names = [*corpora.SHORT, *(c for c in corpora.GRADED if graded.source(c) == c), *corpora.LONG]
     plan = [(c, x) for c in names if not wanted or c in wanted for x in corpora.contexts(c, tuple(corpora.CONTEXTS))]
     for corpus, context in plan + ([("agent", "sessions")] if not wanted or "agent" in wanted else []):
         try:

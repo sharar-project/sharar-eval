@@ -12,9 +12,9 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from evals.infer_bench import hidden
+from evals.infer_bench import graded, hidden
 
-VERSION = "infer-bench-v0"  # changes when what a spec sends changes meaning; part of the hash
+VERSION = "infer-bench-v1"  # changes when what a spec sends changes meaning; part of the hash
 
 MEASURES = {"power", "memory"}
 SAMPLING = {"greedy": {"temperature": 0.0}}  # named presets; "T,top_p,top_k" is parsed by sampling()
@@ -53,7 +53,7 @@ class Spec:
         return "sha256:" + hashlib.sha256(blob).hexdigest()[:16]
 
 
-HEADLINES = {name: json.loads((Path(__file__).parents[1] / "workloads" / f"headline{suffix}_v1.json").read_text())
+HEADLINES = {name: json.loads((Path(__file__).parents[1] / "workloads" / f"headline{suffix}_v2.json").read_text())
              for name, suffix in (("standard", ""), ("quick", "_quick"))}
 HEADLINE = HEADLINES["standard"]
 
@@ -62,7 +62,8 @@ def headline_preset(head: dict) -> dict:
     """The preset that runs exactly a headline's cells."""
     return {"corpus": tuple(dict.fromkeys(c["corpus"] for c in head["cells"])),
             "cells": tuple(f"{c['corpus']} {c['context']} {c['dispatch']}" for c in head["cells"]),
-            "corpus_fields": head["corpus_fields"], **({"duration": head["duration"]} if "duration" in head else {})}
+            "corpus_fields": head["corpus_fields"],
+            **{k: head[k] for k in ("duration", "requests", "requests_per_stream", "min_requests") if k in head}}
 
 
 STANDARD, QUICK = headline_preset(HEADLINES["standard"]), headline_preset(HEADLINES["quick"])
@@ -86,17 +87,19 @@ PRESETS = {
     # "all" is the split's whole pool: a count of the whole corpus would send a hidden key's public ~80% twice over.
     "L1": {"corpus": ("gsm8k", "humaneval", "mgsm", "ruler"), "context": ("16k", "64k"), "dispatch": ("closed:4",),
            "requests": {"gsm8k": 300, "humaneval": "all", "mgsm": 264, "ruler": 24}},
-    "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "mbpp", "mmlupro", "ifeval", "ruler"), "context": ("32k", "128k"),
+    "L2": {"corpus": ("gsm8k", "humaneval", "mgsm", "mbpp", "mmlupro", "ifeval", "ruler", "mmlupro-think", "mmlupro-sampled"),
+           "context": ("32k", "128k"),
            "dispatch": ("closed:4",), "requests": {"gsm8k": "all", "humaneval": "all", "mgsm": "all", "mbpp": "all",
-                                                   "mmlupro": "all", "ifeval": "all", "ruler": 120}},
+                                                   "mmlupro": "all", "ifeval": "all", "ruler": 120,
+                                                   "mmlupro-think": 280, "mmlupro-sampled": 280}},
     # Every item once of the corpora L2 lacks (MRCR's and LongProc's pools also differ by context).
-    "L3": {"corpus": ("gpqa", "ruler", "mrcr", "longproc", "math500"), "context": ("32k", "128k"),
-           "dispatch": ("closed:4",), "requests": {"gpqa": "all", "ruler": 120, "mrcr": "all", "longproc": "all",
+    "L3": {"corpus": ("gpqa", "gpqa-sampled", "ruler", "mrcr", "longproc", "math500"), "context": ("32k", "128k"),
+           "dispatch": ("closed:4",), "requests": {"gpqa": "all", "gpqa-sampled": "all", "ruler": 120, "mrcr": "all", "longproc": "all",
                                                    "math500": "all"}},
-    # The scorecard's headline cells (evals/workloads/headline_v1.json); rsi runs them on the hidden split.
+    # The scorecard's headline cells (evals/workloads/headline_v2.json); rsi runs them on the hidden split.
     "standard": STANDARD,
     "rsi": {**STANDARD, "split": "hidden"},
-    # The quick headline (headline_quick_v1.json): an RSI inner loop, gated at L1.
+    # The quick headline (headline_quick_v2.json): an RSI inner loop, gated at L1.
     "quick": QUICK,
     "rsi-quick": {**QUICK, "split": "hidden"},
 }
@@ -138,8 +141,9 @@ def build(preset: str | None, **overrides) -> Spec:
 
 
 def for_corpus(spec: Spec, corpus: str) -> Spec:
-    """The spec a corpus's cells run with: its corpus_fields applied."""
-    return dataclasses.replace(spec, **spec.corpus_fields[corpus]) if corpus in spec.corpus_fields else spec
+    """The spec a corpus's cells run with: its corpus_fields applied, then the mode a variant is defined by."""
+    fields = {**spec.corpus_fields.get(corpus, {}), **graded.VARIANTS.get(corpus, (None, {}))[1]}
+    return dataclasses.replace(spec, **fields) if fields else spec
 
 
 def concurrency(dispatch: str) -> int:

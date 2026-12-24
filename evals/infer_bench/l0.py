@@ -4,7 +4,7 @@ locates damage a lossy option does and decides nothing alone (docs/infer-bench.m
     sharar-eval infer-bench l0 --url BASE --cand-url CAND [--top-logprobs 5] [--max-tokens 128]
     sharar-eval infer-bench l0 --runs RUN_BASE RUN_CAND        # two runs of one spec recorded with --logprobs K
 
-Live, the frozen prompt set is the short corpora's prompts (chat, prose, code, math; 8 each, untagged), greedy with
+Live, the frozen prompt set is evals/speed/decode.py's prompts (chat, prose, code, math; 8 each, untagged), greedy with
 thinking off, sent to both servers. From runs, the logged replies of the cells both runs have, paired by request.
 
 What HTTP allows, and the approximations it forces:
@@ -25,7 +25,8 @@ import statistics
 import time
 from pathlib import Path
 
-from evals.infer_bench import client, corpora
+from evals.infer_bench import client
+from evals.speed import decode
 
 DOMAINS = ("chat", "prose", "code", "math")
 
@@ -95,7 +96,7 @@ def ask(url: str, model: str, content: str, k: int, max_tokens: int, key: str | 
 def live(base_url: str, cand_url: str, k: int, max_tokens: int, models: tuple[str, str], key: str | None = None):
     pairs = []
     for domain in DOMAINS:
-        for prompt in corpora.SHORT[domain][0]:
+        for prompt in decode.WORKLOADS[domain][0]:
             pairs.append((domain, ask(base_url, models[0], prompt, k, max_tokens, key),
                           ask(cand_url, models[1], prompt, k, max_tokens, key)))
     return pairs

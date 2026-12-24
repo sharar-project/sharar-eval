@@ -12,6 +12,9 @@ them on their own, so an infer-bench cell and a `sharar-eval accuracy`, `hard` o
   boxed answer, cap 16,384: the reasoning corpus, thinking on unless --thinking says otherwise.
 - multilingual: MGSM and WMT24++ prompts in turn, each with its languages in turn, at their caps. Speed only: a cell
   mixing a right/wrong task with a 0-100 one has no single score (grade mgsm and wmt on their own).
+- mmlupro-think, mmlupro-sampled, gpqa-sampled: VARIANTS of the two, thinking on, capped at 16,384, greedy or sampled at
+  SAMPLED; the mode is the variant's own, whatever --thinking and --sampling say. Greedy thinking-off tasks miss what an
+  option does to sampled requests and to long reasoning. MMLU-Pro's categories in turn, so 280 requests are 20 of each.
 - toolcall: the turns of agentperf-local's recorded agent sessions (evals/agent_replay.py) after which the recorded
   model called a tool, sent with their tools, the sessions in turn; right when the reply is a well-formed call
   (agent_traffic's check: an offered tool, arguments a JSON object holding the required parameters, finish_reason
@@ -22,15 +25,23 @@ from __future__ import annotations
 
 import json
 
-CORPORA = ("mbpp", "mmlupro", "gpqa", "ifeval", "ifbench", "wmt", "math500", "multilingual", "toolcall")
+SAMPLED = "1.0,0.95,20"  # T, top_p, top_k of the sampled variants, one law for every model
+VARIANTS = {  # corpus -> (the corpus whose items and hidden split it takes, the spec fields its cells run with)
+    "mmlupro-think": ("mmlupro", {"thinking": "on", "sampling": "greedy"}),
+    "mmlupro-sampled": ("mmlupro", {"thinking": "on", "sampling": SAMPLED}),
+    "gpqa-sampled": ("gpqa", {"thinking": "on", "sampling": SAMPLED}),
+}
+CORPORA = ("mbpp", "mmlupro", "gpqa", "ifeval", "ifbench", "wmt", "math500", "multilingual", "toolcall", *VARIANTS)
 UNGRADED = ("multilingual",)
 ABOUT = {"mbpp": "MBPP, as sharar-eval accuracy", "mmlupro": "MMLU-Pro, as sharar-eval hard",
          "gpqa": "GPQA Diamond, as sharar-eval hard (gated: HF_TOKEN)", "ifeval": "IFEval, as sharar-eval hard",
          "ifbench": "IFBench, as sharar-eval hard", "wmt": "WMT24++, chrF++ 0-100, as sharar-eval hard",
          "math500": "MATH-500, boxed answer, as sharar-eval tts", "multilingual": "MGSM and WMT24++ in turn, speed only",
-         "toolcall": "agentperf-local turns sent with their tools, a well-formed call"}
-THINKING = {"math500": "on"}  # corpus -> its thinking unless the spec sets one
-MATH_CAP = 16384  # thinking on, replies run to thousands of tokens, and one capped inside its thinking scores wrong
+         "toolcall": "agentperf-local turns sent with their tools, a well-formed call",
+         "mmlupro-think": "MMLU-Pro, greedy", "mmlupro-sampled": f"MMLU-Pro, sampled at {SAMPLED}",
+         "gpqa-sampled": f"GPQA Diamond, sampled at {SAMPLED} (gated: HF_TOKEN)"}
+THINKING = {"math500": "on", **{name: fields["thinking"] for name, (_, fields) in VARIANTS.items()}}  # corpus -> its thinking unless the spec sets one
+THINK_CAP = 16384  # thinking on, replies run to thousands of tokens, and one capped inside its thinking scores wrong
 TOOLCALL_CAP = 4096
 TOOLCALL_TASKS = "agentperf-default-v1"
 
@@ -42,8 +53,15 @@ def need(files: list[str], hint: str = "") -> None:
         raise SystemExit(f"infer-bench: {ROOT / missing[0]} is missing; run `sharar-eval datasets fetch`{hint}")
 
 
+def source(corpus: str) -> str:
+    """The corpus whose items this one sends: itself, but for a variant. Both share one hidden split."""
+    return VARIANTS[corpus][0] if corpus in VARIANTS else corpus
+
+
 def rows(corpus: str) -> list[dict]:
     """Every item of a corpus, in order: id, content (or messages and tools), max_tokens, and grade unless ungraded."""
+    if corpus in VARIANTS:
+        return [{**r, "max_tokens": THINK_CAP} for r in in_turn(rows(source(corpus)))]
     from evals import hard_eval
     if corpus == "mbpp":
         from evals import accuracy_eval as acc
@@ -74,7 +92,7 @@ def rows(corpus: str) -> list[dict]:
         need(["math500/test.jsonl"])
         items = [json.loads(line) for line in tts_eval.DATASET.read_text().splitlines() if line.strip()]
         return [{"id": f"math500:{it['unique_id']}", "content": tts_eval.PROMPT.format(problem=it["problem"]),
-                 "max_tokens": MATH_CAP, "grade": {"kind": "math", "gold": it["answer"], "group": it["subject"]}}
+                 "max_tokens": THINK_CAP, "grade": {"kind": "math", "gold": it["answer"], "group": it["subject"]}}
                 for it in items]
     if corpus == "multilingual":
         from evals.infer_bench import corpora

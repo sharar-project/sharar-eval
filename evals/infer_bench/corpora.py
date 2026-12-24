@@ -1,9 +1,10 @@
-"""The prompts of each corpus. Every request opens with its own tag, so no two requests share a cached prefix, within a
-cell or across runs. A corpus's pool is split into public and hidden items (evals/infer_bench/hidden.py) before any
+"""The prompts of each corpus. Every request opens with its own tag, so no two requests of a run share a cached
+prefix; two runs of one spec send the same tags, so the same prompts (run.py). A corpus's pool is split into public and hidden items (evals/infer_bench/hidden.py) before any
 request is drawn from it.
 
-- chat, prose, code, math: the 8 hand-written prompts per test of evals/speed/decode.py, with its output caps
-  (256 / 1,024 / 1,024 / 768) and natural stops. Context "short".
+- chat, code: 200 prompts each from pinned open datasets (evals/workloads/short_prompts_v1.json, made by prompts.py),
+  capped at 256 and 1,024 tokens, natural stops. Context "short". At 200 the hidden split holds about 40 of each.
+- prose, math: the 8 hand-written prompts per test of evals/speed/decode.py, capped at 1,024 and 768. Context "short".
 - ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
   tasks interleaved, at 8k / 16k / 32k / 64k / 128k / 256k (257,024 tokens: LENGTHS). Answers are short, so
   these cells are mostly prefill and the start of decode; each item keeps what grading needs.
@@ -19,11 +20,14 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
+from pathlib import Path
 
 from evals.infer_bench import graded, hidden
 from evals.speed import decode
 
-SHORT = {name: decode.WORKLOADS[name] for name in ("chat", "prose", "code", "math")}
+PROMPTS = json.loads((Path(__file__).parents[1] / "workloads" / "short_prompts_v1.json").read_text())
+SHORT = {name: (PROMPTS.get(name) or decode.WORKLOADS[name][0], decode.WORKLOADS[name][1])
+         for name in ("chat", "prose", "code", "math")}
 GRADED = ("gsm8k", "mgsm", "humaneval", *graded.CORPORA)
 LONG = ("ruler", "code-long", "mrcr", "longproc")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
@@ -56,7 +60,7 @@ def items(corpus: str, context: str, n: int | None, tag: str, split: str = "publ
     """n requests' items, cycling the split's share of the pool (n None: each of them once): id, the user message (tag
     first) or a whole conversation (`messages`: MRCR, toolcall), the output cap, and for graded corpora what grading
     needs. The split is applied here, so it holds for every corpus."""
-    rows = hidden.select(pool(corpus, context), split, hidden.key(), f"{corpus} {context}")
+    rows = hidden.select(pool(corpus, context), split, hidden.key(), f"{graded.source(corpus)} {context}")
     if not rows:
         raise SystemExit(f"infer-bench: corpus {corpus!r} at {context} has no {split} items")
     n = len(rows) if n is None else n

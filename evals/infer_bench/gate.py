@@ -35,10 +35,11 @@ from evals.infer_bench import spec as specs
 LEVELS = ("L1", "L2", "L3")
 LONG = ("ruler", "mrcr", "longproc")
 METHODS = {"kv-cache": LONG, "sparse-attention": LONG, "weight-quant": ("mmlupro", "gpqa"),
-           "relaxed-acceptance": ("math500",), "other": ()}
+           "relaxed-acceptance": ("math500", "mmlupro-think", "mmlupro-sampled", "gpqa-sampled"), "other": ()}
 # Requests for a required corpus a level does not hold: every item of the split's pool once (MMLU-Pro's pool: 100 per
-# category, as Hibana's hard battery), but RULER's 120 per length as L2.
-REQUIRED_REQUESTS = {"ruler": 120, "mrcr": "all", "longproc": "all", "mmlupro": "all", "gpqa": "all", "math500": "all"}
+# category, as Hibana's hard battery), but RULER's 120 per length and MMLU-Pro's 280 with thinking on, as L2.
+REQUIRED_REQUESTS = {"ruler": 120, "mrcr": "all", "longproc": "all", "mmlupro": "all", "gpqa": "all", "math500": "all",
+                     "mmlupro-think": 280, "mmlupro-sampled": 280, "gpqa-sampled": "all"}
 CHANGED = 0.05  # the share of changed answers a level's floor is stated at
 TIGHT_MARGIN = 1.0  # points: a pooled interval reaching below -1.0 is close, and the next level is run
 # Two runs of one configuration on a GB10 read steady ratios of 1.04-1.11 at 40-80 requests a cell: a gain at or under
@@ -118,6 +119,8 @@ def verdict(cmp: dict, level: str, want: list[str], corpus_of: dict[str, str], s
     if missing:
         reasons.append("not run, so not passed: " + ", ".join(f"{c} ({(skipped or {}).get(c, 'no graded cell')})"
                                                               for c in missing))
+    if other := [c["cell"] for c in graded if c.get("same_prompts") is False]:
+        reasons.append(f"the arms sent different prompts (their tags differ) in {', '.join(other)}: more noise in the pairs")
     return {"level": level, "verdict": v, "reasons": reasons, "speed": gain, "floor": floor, "missing": missing,
             "close": close(v, pooled)}
 
@@ -136,12 +139,12 @@ def judge(base: Path, cand: Path, level: str, method: str, speed_floor: float, s
     return cmp, verdict(cmp, level, expected(level, method), corpus_of, speed_floor, skipped)
 
 
-def arm(args, url: str, version: str, out: Path, level: str, overrides: dict) -> None:
+def arm(args, url: str, version: str, out: Path, level: str, overrides: dict, tag: str | None = None) -> None:
     from evals.infer_bench import run
     argv = ["run", "--url", url, "--out", str(out), "--preset", level, "--corpus", ",".join(overrides["corpus"]),
             "--requests", ",".join(f"{k}={v}" for k, v in overrides["requests"].items()), "--engine", args.engine,
             "--engine-version", version]
-    for flag, value in (("--model", args.model), ("--api-key", args.api_key)):
+    for flag, value in (("--model", args.model), ("--api-key", args.api_key), ("--tag", tag)):
         argv += [flag, value] if value else []
     run.main(argv)
 
@@ -164,7 +167,8 @@ def live_level(args, level: str, store: Path) -> tuple[Path, Path, dict]:
         arm(args, args.url, args.base_version, base, level, overrides)
         print(f"gate {level}: base stored at {baselines.save(store, base)}", flush=True)
     cand = Path(args.out) / level / "cand"
-    arm(args, args.candidate_url, args.cand_version, cand, level, overrides)
+    arm(args, args.candidate_url, args.cand_version, cand, level, overrides,
+        None if args.candidate_url == args.url else baselines.meta(base)["tag"])
     return base, cand, skipped
 
 

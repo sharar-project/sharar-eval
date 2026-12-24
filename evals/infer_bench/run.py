@@ -34,11 +34,14 @@ cell `cells/<corpus>-<context>-<dispatch>/`: requests.jsonl (the log: per reques
 the request fields but the messages, the stream's timings, the reply, usage and finish reason) and cell.json (the
 summary). A finished cell is skipped on a rerun, so an interrupted run resumes. Before each cell the engine's prefix
 cache is flushed where the engine registry (evals/workloads/bench_v1.json) gives an endpoint; every request opens
-with its own tag either way. Speculation counters are read per --engine (evals/infer_bench/speculation.py: Hibana,
+with its own tag either way. With a flush endpoint the tags come from the spec's hash, so two runs of one spec send the
+same prompts and pair without the noise a changed tag adds; without one they come from the clock, so that a second run on
+a server finds nothing cached (--tag T gives two servers the same prompts). Speculation counters are read per --engine (evals/infer_bench/speculation.py: Hibana,
 vLLM server-wide around each cell; SGLang, llama.cpp per request): accept_length is the mean tokens a request emits
 per verify round over the cell (tau), None where the engine does not expose it. run.json carries the cheap subset of
 `check` (contract), and with --measure each cell its power, energy, tok/J and peak memory (power.py). Thinking is each
-corpus's own (on for math500, off for the rest) unless --thinking sets it for all; cell.json records the cell's.
+corpus's own (on for math500, off for the rest) unless --thinking sets it for all, and a variant corpus fixes its thinking and
+sampling (graded.VARIANTS); cell.json records the cell's.
 
 `--split hidden` sends only the keyed held-out share of every corpus and needs the key; `public` (the default) leaves
 that share out, given the key or the membership file `infer-bench hidden-ids` writes with it (evals/infer_bench/hidden.py). `scorecard` and `rsi` read the headline cells
@@ -187,7 +190,7 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
         with open(cell / "requests.jsonl", "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in logged)
         summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
-                   **(openloop.summarize(logged, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(logged, n)),
+                   "sampling": spec.sampling, **(openloop.summarize(logged, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(logged, n)),
                    "spec": speculation.cell(args.engine, before, after, recs)}
         if getattr(args, "reference", None):
             summary = reference.apply(summary, logged, Path(args.reference))
@@ -245,7 +248,8 @@ def run(args) -> int:
         tag = old["tag"]
     else:
         out.mkdir(parents=True, exist_ok=True)
-        tag = time.strftime("%Y%m%d%H%M%S")
+        flushes = bench.SUITE["engines"][args.engine].get("flush")
+        tag = args.tag or (spec.digest().removeprefix("sha256:") if flushes else time.strftime("%Y%m%d%H%M%S"))
         path.write_text(json.dumps({**meta, "tag": tag, "server": info, **({"generation_config": card} if card else {}),
                                     "contract": check.cheap(args.url, args.engine, model, args.api_key),
                                     "evals_commit": suite.git("rev-parse", "HEAD") or suite.installed_commit(),
@@ -357,6 +361,8 @@ def compare_cmd(args) -> int:
               f"  {q['delta']:+.2f} [{q['ci95'][0]:+.2f}, {q['ci95'][1]:+.2f}] p={q['p']:.3g}") if q else ""
         print(f"{c['cell']:<28} {fmt(c['steady_ratio'], 3):>7} {fmt(c['request_ratio'], 3):>7} {fmt(c['tau'][0], 2):>8} "
               f"{fmt(c['tau'][1], 2):>8}  {qs}{'  INVALID cell' if c['invalid'] else ''}")
+    if any(c.get("same_prompts") is False for c in r["cells"]):
+        print("the runs sent different prompts (their tags differ): more noise in every pair")
     if p := r["pooled"]:
         half = (p["ci95"][1] - p["ci95"][0]) / 2
         print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "
@@ -469,7 +475,7 @@ def list_(args) -> int:
         print(f"  {name:<10} short prompts, output cap {cap}")
     for name in corpora.GRADED:
         print(f"  {name:<10} {graded.ABOUT.get(name, 'graded, as sharar-eval run')}; thinking "
-              f"{graded.THINKING.get(name, 'off')} unless --thinking")
+              + ("on in every run" if name in graded.VARIANTS else f"{graded.THINKING.get(name, 'off')} unless --thinking"))
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
@@ -512,6 +518,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--duration", type=int, help="sessions cells: seconds of turns (default 300)")
     r.add_argument("--tool-time", action="store_true", help="sessions cells: wait each turn's recorded tool time")
     r.add_argument("--split", choices=("public", "hidden"), help="hidden: the keyed held-out share (needs the key)")
+    r.add_argument("--tag", help="opens every prompt (default: the spec's hash, or the clock on an engine with no cache "
+                   "flush); a rerun into --out keeps its first tag")
     r.add_argument("--extra", help="JSON object sent with every request, e.g. an engine's own fields")
     r.add_argument("--logprobs", type=int, metavar="K", help="log every token's top K logprobs (for infer-bench l0 --runs)")
     r.add_argument("--measure", type=csv, help="power,memory: sampled through each cell (nvidia-smi, tegrastats, powermetrics)")

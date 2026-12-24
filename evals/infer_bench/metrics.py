@@ -98,6 +98,8 @@ def summarize(recs: list[dict], n: int, more: dict[int, list[str]] | None = None
     ttft = [r["chunks"][0][0] - r["sent"] for r in good]
     prompt = sum((r.get("usage") or {}).get("prompt_tokens") or 0 for r in good)
     cached = sum(((r.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for r in good)
+    waited = sum(ttft)
+    decoding = [(tokens(r) - 1, r["chunks"][-1][0] - r["chunks"][0][0]) for r in good if tokens(r) > 1]
     if not w:
         reasons.append("no steady-state window (too few requests for the streams)")
     return {
@@ -108,6 +110,10 @@ def summarize(recs: list[dict], n: int, more: dict[int, list[str]] | None = None
         "per_request_tps_p10": round(percentile(rates, 10), 2) if rates else None,
         "ttft_p50_s": round(statistics.median(ttft), 4) if ttft else None,
         "ttft_p99_s": round(percentile(ttft, 99), 4) if ttft else None,
+        # Prefill and decode apart, over the whole cell: at closed:1 neither depends on how long the answers ran (at more
+        # in flight the wait for a first token also holds the queue). A request's first chunk belongs to the prefill.
+        "prefill_tps": round((prompt - cached) / waited, 2) if waited else None,
+        "decode_tps": round(sum(n for n, _ in decoding) / t, 2) if (t := sum(d for _, d in decoding)) else None,
         "output_tokens": sum(tokens(r) for r in good),
         "prompt_tokens": prompt, "cached_share": round(cached / prompt, 4) if prompt else None,
         "finish": {f: sum(1 for r in good if str(r.get("finish")) == f) for f in sorted({str(r.get("finish")) for r in good})},

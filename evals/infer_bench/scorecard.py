@@ -1,5 +1,5 @@
-"""The scorecard and the RSI objective, over the headline cells of evals/workloads/headline_v1.json (standard, gated at
-L2) or headline_quick_v1.json (quick, an inner loop gated at L1), whichever cells the run ran.
+"""The scorecard and the RSI objective, over the headline cells of evals/workloads/headline_v2.json (standard, gated at
+L2) or headline_quick_v2.json (quick, an inner loop gated at L1), whichever cells the run ran.
 
     sharar-eval infer-bench run --url URL --preset standard --engine hibana --engine-version V --out runs/ib/std
     sharar-eval infer-bench scorecard runs/ib/std [--gate GATE]
@@ -21,8 +21,10 @@ scored run's, else the run is not graded.
 - `version`, `headline`: this format's and the headline cells' versions
 - `run`, `spec_hash`, `split`, `split_key` (the hidden key's fingerprint), `engine`, `engine_version`, `model`
 - `gate`: {path, level, verdict, badge} or null; `baseline`: its run directory or null
-- `cells`: per headline cell {cell, weight, steady_tps, base_steady_tps, ratio, valid, reasons}
-- `objective_kind`: "geomean_tps" (the weighted geometric mean of steady tok/s) or "geomean_ratio" (of each cell's
+- `cells`: per headline cell {cell, weight, steady_tps, prefill_tps, decode_tps, score, base_score, ratio, valid, reasons}.
+  score is the steady tok/s, or for a cell the headline scores by "prefill_decode" the geometric mean of prefill and
+  decode tok/s: RULER's steady rate follows the length of its short answers, not the engine
+- `objective_kind`: "geomean_tps" (the weighted geometric mean of the cells' scores) or "geomean_ratio" (of each cell's
   ratio to the baseline's)
 - `objective`: that number, or null unless every headline cell is valid, the run is on the hidden split, the baseline
   (when given) is a valid run of the same spec, and the gate passed at the headline's level or better (standard L2,
@@ -37,7 +39,7 @@ from pathlib import Path
 
 from evals.infer_bench import spec as specs
 
-VERSION = "infer-bench-rsi-v1"
+VERSION = "infer-bench-rsi-v2"
 PASS = ("passed", "lossless", "not worse")
 REJECT = ("rejected", "worse")
 GRADED_LEVELS = ("L1", "L2", "L3")  # L0 locates damage but decides nothing alone
@@ -96,12 +98,20 @@ def load(run_dir: Path) -> tuple[dict, dict[str, dict]]:
     return json.loads((run_dir / "run.json").read_text()), load_cells(run_dir)
 
 
-def cell_reasons(s: dict | None) -> list[str]:
+def score(s: dict | None, cell: dict) -> float | None:
+    """What a headline cell contributes to the objective: its steady rate, or prefill and decode with equal weight."""
+    if cell.get("score") != "prefill_decode":
+        return (s or {}).get("steady_tps")
+    p, d = (s or {}).get("prefill_tps"), (s or {}).get("decode_tps")
+    return round(math.sqrt(p * d), 2) if p and d else None
+
+
+def cell_reasons(s: dict | None, cell: dict) -> list[str]:
     if s is None:
         return ["not run"]
     if s.get("invalid"):
         return list(s["invalid"])
-    return [] if s.get("steady_tps") else ["no steady-state rate"]
+    return [] if score(s, cell) else ["no steady-state rate" if "score" not in cell else "no prefill and decode rates"]
 
 
 def scorecard(run_dir: Path, gate: dict | None = None) -> dict:
@@ -111,8 +121,9 @@ def scorecard(run_dir: Path, gate: dict | None = None) -> dict:
     rows = []
     for c in headline(head):
         s = got.get(c["cell"])
-        reasons = cell_reasons(s)
+        reasons = cell_reasons(s, c)
         rows.append({"cell": c["cell"], "weight": c["weight"], "steady_tps": (s or {}).get("steady_tps"),
+                     "prefill_tps": (s or {}).get("prefill_tps"), "decode_tps": (s or {}).get("decode_tps"),
                      "per_request_tps_p50": (s or {}).get("per_request_tps_p50"),
                      "tau": ((s or {}).get("spec") or {}).get("accept_length"), "ttft_p50_s": (s or {}).get("ttft_p50_s"),
                      "badge": badge if not reasons else ("not run" if s is None else "INVALID"), "reasons": reasons})
@@ -157,13 +168,14 @@ def rsi(run_dir: Path, gate: dict | None = None, gate_path: Path | None = None, 
     cells = []
     for c in headline(head):
         s, b = got.get(c["cell"]), base.get(c["cell"]) if baseline else None
-        bad = cell_reasons(s) + ([f"baseline: {r}" for r in cell_reasons(b)] if baseline else [])
-        steady, base_steady = (s or {}).get("steady_tps"), (b or {}).get("steady_tps")
-        cells.append({"cell": c["cell"], "weight": c["weight"], "steady_tps": steady, "base_steady_tps": base_steady,
-                      "ratio": round(steady / base_steady, 4) if steady and base_steady else None,
+        bad = cell_reasons(s, c) + ([f"baseline: {r}" for r in cell_reasons(b, c)] if baseline else [])
+        mine, theirs = score(s, c), score(b, c)
+        cells.append({"cell": c["cell"], "weight": c["weight"],
+                      **{k: (s or {}).get(k) for k in ("steady_tps", "prefill_tps", "decode_tps")},
+                      "score": mine, "base_score": theirs, "ratio": round(mine / theirs, 4) if mine and theirs else None,
                       "valid": not bad, "reasons": bad})
         reasons += [f"{c['cell']}: {r}" for r in bad]
-    key = "ratio" if baseline else "steady_tps"
+    key = "ratio" if baseline else "score"
     objective = None if reasons else round(geomean([c[key] for c in cells], [c["weight"] for c in cells]), 4)
     return {"version": VERSION, "headline": head["version"], "run": str(run_dir),
             "spec_hash": meta.get("spec_hash"), "split": sp.get("split", "public"), "split_key": sp.get("split_key"),

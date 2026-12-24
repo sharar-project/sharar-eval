@@ -90,6 +90,7 @@ def test_run_logs_every_request_reads_tau_and_resumes(server, tmp_path, capsys):
     cell = json.loads((out / "cells/code-short-closed4/cell.json").read_text())
     assert cell["requests"] == 8 and cell["invalid"] is None
     assert cell["spec"]["accept_length"] == pytest.approx(4.0)  # 8 emitted over 2 request-rounds, per request
+    assert cell["prefill_tps"] > 0 and cell["decode_tps"] > 0
     logged = [json.loads(line) for line in (out / "cells/code-short-closed4/requests.jsonl").read_text().splitlines()]
     assert len(logged) == 8 and all("messages" not in r["request"] and r["text"] for r in logged)
     assert len({r["stream"] for r in logged}) == 4
@@ -261,7 +262,8 @@ def test_levels_state_their_power_and_compare_reports_the_observed_one(tmp_path,
     ("mbpp", "mbpp:11", 500, 768, "mbpp"), ("mmlupro", "mmlupro:2804", 1400, 4096, "choice"), ("gpqa", None, 198, 8192, "choice"),
     ("ifeval", "ifeval:1000", 541, 4096, "ifeval"), ("ifbench", "ifbench:0", 300, 4096, "ifbench"),
     ("wmt", "wmt:de_DE:1", 1000, 1024, "chrf"), ("math500", "math500:test/precalculus/807.json", 500, 16384, "math"),
-    ("multilingual", "mgsm:bn:0", 3750, 768, None), ("toolcall", "toolcall:task_meeting_council_budget:0000", 168, 4096, "toolcall")])
+    ("multilingual", "mgsm:bn:0", 3750, 768, None), ("toolcall", "toolcall:task_meeting_council_budget:0000", 168, 4096, "toolcall"),
+    ("mmlupro-sampled", "mmlupro:2804", 1400, 16384, "choice"), ("gpqa-sampled", None, 198, 16384, "choice")])
 def test_graded_corpora_have_the_items_caps_and_grading_of_their_own_eval(corpus, first, count, cap, kind):
     from evals.infer_bench import corpora
     try:
@@ -445,9 +447,9 @@ def test_hidden_split_is_keyed_disjoint_and_refused_without_its_key(no_key, tmp_
     assert hid == {r["id"] for r in hidden.select(rows, "hidden", b"release-1")}  # the key alone decides
     assert hid != {r["id"] for r in hidden.select(rows, "hidden", b"release-2")}  # a new key rotates it
     # every corpus goes through the split: the public requests never draw a hidden item
-    pub_code = {it["id"] for it in corpora.items("code", "short", 40, "t")}
-    hid_code = {it["id"] for it in corpora.items("code", "short", 40, "t", "hidden")}
-    assert pub_code and hid_code and not pub_code & hid_code and len(pub_code | hid_code) == 8
+    pub_code = {it["id"] for it in corpora.items("code", "short", None, "t")}
+    hid_code = {it["id"] for it in corpora.items("code", "short", None, "t", "hidden")}
+    assert pub_code and hid_code and not pub_code & hid_code and len(hid_code) > 20
     keyed = spec.build("smoke")
     assert keyed.split_key == hidden.fingerprint(b"release-1") and "release-1" not in json.dumps(keyed.as_dict())
     assert len({public.digest(), keyed.digest(), spec.build("smoke", split="hidden").digest()}) == 3
@@ -528,6 +530,7 @@ def headline_run(root, split="hidden", steady=None, invalid=(), missing=(), engi
         s = (steady or {}).get(c["cell"], 10.0 * (k + 1))
         (root / "cells" / c["cell"] / "cell.json").write_text(json.dumps({
             "cell": c["cell"], "steady_tps": s, "per_request_tps_p50": s / 2, "ttft_p50_s": 0.1,
+            "prefill_tps": 4 * s, "decode_tps": s / 4,  # their geometric mean is s
             "spec": {"accept_length": 3.0}, "invalid": ["2 requests failed"] if c["cell"] in invalid else None}))
     return root
 
@@ -596,10 +599,45 @@ def test_quick_headline_runs_its_own_cells_and_gates_its_objective_at_l1(tmp_pat
                                                "spec": {**meta["spec"], "split": "hidden"}}))
     for c in scorecard.headline(head):
         (root / "cells" / c["cell"]).mkdir()
-        (root / "cells" / c["cell"] / "cell.json").write_text(json.dumps({"cell": c["cell"], "steady_tps": 10.0}))
+        (root / "cells" / c["cell"] / "cell.json").write_text(json.dumps({"cell": c["cell"], "steady_tps": 10.0, "prefill_tps": 40.0, "decode_tps": 2.5}))
     r = scorecard.rsi(root, {"verdict": "passed", "level": "L1"})
     assert r["valid"] and r["headline"] == head["version"] and r["objective"] == pytest.approx(10.0)
     assert not scorecard.rsi(root, None)["valid"]
+
+
+def test_a_prefill_decode_cell_scores_the_same_whatever_the_length_of_its_answers():
+    from evals.infer_bench import scorecard
+    ruler = next(c for c in scorecard.headline() if c["corpus"] == "ruler")
+    # 2 s to a first token, then 100 tok/s; the answers run to 11 tokens in one cell and to 201 in the other
+    cells = [metrics.summarize([rec(0, 10.0 * k, [[10.0 * k + 2, 1], [10.0 * k + 2 + (n - 1) / 100, n - 1]], n=n) for k in range(3)], 1)
+             for n in (11, 201)]
+    assert cells[1]["steady_tps"] > 5 * cells[0]["steady_tps"]
+    assert scorecard.score(cells[0], ruler) == scorecard.score(cells[1], ruler) == pytest.approx((5 * 100) ** 0.5, abs=0.01)
+    assert scorecard.score(cells[0], {}) == cells[0]["steady_tps"]
+
+
+def test_two_runs_of_a_spec_send_the_same_prompts_where_the_cache_can_be_flushed(server, tmp_path):
+    from evals.infer_bench import grade
+    def go(name, *more):
+        assert run.main(["run", "--url", server, "--preset", "smoke", "--corpus", "chat", "--dispatch", "closed:1",
+                         "--out", str(tmp_path / name), *more]) == 0
+        return tmp_path / name
+    a, b = go("a", "--engine", "hibana"), go("b", "--engine", "hibana")
+    assert all(c["same_prompts"] for c in grade.compare(a, b)["cells"])
+    c, d = go("c", "--tag", "one"), go("d", "--tag", "two")
+    assert not any(x["same_prompts"] for x in grade.compare(c, d)["cells"])
+    clock = json.loads((go("e") / "run.json").read_text())["tag"]  # no flush endpoint: a fresh tag, so nothing is cached
+    assert clock.isdigit() and clock != json.loads((a / "run.json").read_text())["tag"]
+
+
+def test_a_variant_corpus_fixes_its_own_mode():
+    from evals.infer_bench import corpora, gate, graded
+    greedy = spec.build(None, corpus=("gpqa", "gpqa-sampled"), thinking="off")
+    s = spec.for_corpus(greedy, "gpqa-sampled")
+    b = run.body(s, "m", {"id": "gpqa:1", "content": "q", "max_tokens": 1}, corpora.thinking("gpqa-sampled", s.thinking))
+    assert b["temperature"] == 1.0 and "seed" in b and b["chat_template_kwargs"] == {"enable_thinking": True}
+    assert spec.for_corpus(greedy, "gpqa") == greedy
+    assert set(graded.VARIANTS) <= set(gate.expected("L1", "relaxed-acceptance"))
 
 
 def test_an_item_may_carry_its_own_repetition_limit():

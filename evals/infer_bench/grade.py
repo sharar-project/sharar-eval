@@ -92,9 +92,9 @@ def detectable(n: int, d: float = DISCORDANT) -> float | None:
 
 def pool_size(corpus: str, split: str) -> int | None:
     """Items in a short corpus's pool on one side of the split, or None when its data is not here."""
-    from evals.infer_bench import corpora, hidden
+    from evals.infer_bench import corpora, graded, hidden
     try:
-        return len(hidden.select(corpora.pool(corpus, "short"), split, hidden.key(), f"{corpus} short"))
+        return len(hidden.select(corpora.pool(corpus, "short"), split, hidden.key(), f"{graded.source(corpus)} short"))
     except SystemExit:
         return None
 
@@ -196,7 +196,8 @@ def compare(base_dir: Path, cand_dir: Path) -> dict:
         row = {"cell": name, "steady_ratio": ratio(sb, sc, "steady_tps"),
                "request_ratio": ratio(sb, sc, "per_request_tps_p50"),
                "tau": [(sb.get("spec") or {}).get("accept_length"), (sc.get("spec") or {}).get("accept_length")],
-               "invalid": bool(sb.get("invalid") or sc.get("invalid"))}
+               "invalid": bool(sb.get("invalid") or sc.get("invalid")),
+               "same_prompts": same_prompts(base_dir / "cells" / name, cand_dir / "cells" / name)}
         if name in grades_b and name in grades_c and (q := paired(grades_b[name], grades_c[name])):
             pairs += q.pop("pairs", [])
             if q["p"] < 0.05 and q["losses"] > q["wins"]:
@@ -212,6 +213,17 @@ def compare(base_dir: Path, cand_dir: Path) -> dict:
     graded = any("quality" in r for r in rows)
     return {"base": str(base_dir), "cand": str(cand_dir), "same_spec": same_spec, "cells": rows, "pooled": pooled,
             "worse": worse, "verdict": ("worse" if worse else "not worse") if graded else "not graded"}
+
+
+def same_prompts(base: Path, cand: Path) -> bool | None:
+    """Whether two cells sent the same prompts, tags included (None: a log without them, as a sessions cell's). Prompts
+    that differ only in their tag still flip greedy answers, which adds noise to a paired difference."""
+    sent = []
+    for cell in (base, cand):
+        log = cell / "requests.jsonl"
+        rows = [json.loads(x) for x in log.read_text().splitlines() if x.strip()] if log.exists() else []
+        sent.append({r["index"]: r.get("prompt_sha256") for r in rows if r.get("prompt_sha256")})
+    return sent[0] == sent[1] if all(sent) else None
 
 
 def ratio(a: dict, b: dict, key: str) -> float | None:
