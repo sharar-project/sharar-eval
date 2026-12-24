@@ -630,6 +630,29 @@ def test_two_runs_of_a_spec_send_the_same_prompts_where_the_cache_can_be_flushed
     assert clock.isdigit() and clock != json.loads((a / "run.json").read_text())["tag"]
 
 
+def test_longer_answers_are_measured_in_pairs_and_taken_off_the_speed_gain(tmp_path):
+    from evals.infer_bench import gate, grade, length
+    def recs(scale):
+        return [{**r, "usage": {"completion_tokens": int((100 + 7 * i) * scale)}, "reasoning": "x" * 90, "text": "Answer: 7",
+                 "finish": "length" if scale > 1 and i < 3 else "stop"} for i, r in enumerate(numbers(["7"] * 60))]
+    write_run(tmp_path / "base", "h", {"gsm8k-short-closed4": (100.0, recs(1))})
+    write_run(tmp_path / "cand", "h", {"gsm8k-short-closed4": (125.0, recs(1.2))})  # 1.25x the tok/s, 1.2x the tokens
+    cmp = grade.compare(tmp_path / "base", tmp_path / "cand")
+    x = cmp["cells"][0]["length"]
+    assert x["ratio"] == pytest.approx(1.2, abs=0.01) and length.longer(x) and x["capped"] == [0, 3]
+    assert x["thinking"][0] == pytest.approx(x["base"] * 90 / 99)
+    assert run.main(["compare", str(tmp_path / "base"), str(tmp_path / "cand")]) == 0
+    noisy = [{**r, "usage": {"completion_tokens": 100 + (37 * i) % 50}} for i, r in enumerate(numbers(["7"] * 60))]
+    other = [{**r, "usage": {"completion_tokens": 100 + (23 * i) % 50}} for i, r in enumerate(numbers(["7"] * 60))]
+    assert not length.longer(length.paired(noisy, other))  # lengths that only scatter are not longer
+    q = {"kind": "binary", "delta": -1.0, "p": 0.04, "wins": 9, "losses": 5, "ci95": [-1.5, 0.5], "n": 500}
+    c = {**comparison({"gsm8k": q}, q, 1.25), "length": cmp["length"]}
+    r = gate.verdict(c, "L2", ["gsm8k"], {"gsm8k-short-closed4": "gsm8k"})
+    assert r["speed"] == pytest.approx(1.25) and r["net_speed"] == pytest.approx(1.25 / 1.2, abs=0.01)
+    assert r["verdict"] == "rejected" and "x1.250 in tok/s" in r["reasons"][0]
+    assert gate.verdict({**c, "length": None}, "L2", ["gsm8k"], {"gsm8k-short-closed4": "gsm8k"})["verdict"] == "passed@L2"
+
+
 def test_a_variant_corpus_fixes_its_own_mode():
     from evals.infer_bench import corpora, gate, graded
     greedy = spec.build(None, corpus=("gpqa", "gpqa-sampled"), thinking="off")

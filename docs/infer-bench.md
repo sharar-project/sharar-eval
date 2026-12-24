@@ -187,6 +187,13 @@ gain does not clear the noise; otherwise passed at that level. A lossless claim 
 The gate escalates L1 -> L2 -> L3 while the result is close, and with `--min-level L2` (what an RSI objective needs)
 runs L2 even after a decisive L1 unless L1 rejected.
 
+**Output length.** A quantized model may write more, above all while it reasons, and then a higher tok/s buys less than
+it says. `compare` pairs the tokens each run spent on the same items and prints the ratio with its 95% interval, the
+thinking's part of them and the replies that hit the cap, per cell and over the right/wrong cells. When the answers are
+significantly longer, `gate` divides the speed gain by that ratio before holding it to the floor, so the option is judged
+by the time an answer takes, and names the cells that grew. Shorter answers earn nothing. The pooled ratio weighs every
+right/wrong cell alike, so growth in the thinking-on cells alone shows mostly in their own lines.
+
 **Required tasks by kind of method:**
 
 | Method | Must also pass |
@@ -327,6 +334,7 @@ Status: **exists** (usable as is), **partial** (a piece is there, the item is no
 | Q3 | L0 distribution distance over HTTP | partial | `infer-bench l0 --url BASE --cand-url CAND` (the 32 short prompts, greedy) or `l0 --runs BASE CAND` (runs made with `--logprobs K`): per domain KL(base||cand) on the base's top K, argmax agreement and where the replies diverge, compared only while the greedy replies agree. Missing: `logprobs` in Hibana (until then "L0 not exposed"), a calibrated floor, a run on real engines |
 | Q4 | Required tasks by kind of method | exists | `gate --method kv-cache|sparse-attention|weight-quant|relaxed-acceptance|other` adds RULER, MRCR, LongProc / MMLU-Pro, GPQA / MATH-500, `mmlupro-think`, `mmlupro-sampled`, `gpqa-sampled` (all thinking on) to the level run; a corpus without data is skipped with a note and the verdict is incomplete, naming it |
 | Q5 | Grading from a log, after the run | exists | `infer-bench grade RUN` scores GSM8K, MGSM, HumanEval, MBPP, MMLU-Pro, GPQA, IFEval, IFBench, MATH-500 and toolcall right/wrong, and RULER, WMT24++ (chrF++), MRCR and LongProc 0-100, from the logged replies with sharar-eval's scorers, no server needed. The reply only is graded: a reply capped inside its thinking scores wrong |
+| Q7 | Output length of a lossy option against its baseline | exists | `length.py`, in `compare`, compare.json and the gate's verdict (`length`, `net_speed`). Thinking tokens are split from the reply by characters, since the chat API does not count them. A cell whose candidate caps more understates the growth |
 | Q6 | Tool-call correctness inside a level | partial | `infer-bench --corpus toolcall`: agentperf-local's 168 turns that end in a tool call, sent with their tools; right when the reply is a well-formed call by `agent-traffic`'s check. Missing: whether it is the right call (the history is off-policy, one `bash` tool), and Claude Code's traffic |
 
 ### KV cache and multi-turn

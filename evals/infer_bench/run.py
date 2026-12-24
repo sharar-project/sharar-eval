@@ -363,6 +363,15 @@ def compare_cmd(args) -> int:
               f"{fmt(c['tau'][1], 2):>8}  {qs}{'  INVALID cell' if c['invalid'] else ''}")
     if any(c.get("same_prompts") is False for c in r["cells"]):
         print("the runs sent different prompts (their tags differ): more noise in every pair")
+    if any(c.get("length") for c in r["cells"]):
+        from evals.infer_bench import length
+        print(f"{'output length':<28} {'tokens':>15} {'of them thinking':>17} {'capped':>9}  cand / base")
+        for c in (c for c in r["cells"] if c.get("length")):
+            x = c["length"]
+            print(f"{c['cell']:<28} {x['base']:>6.0f} -> {x['cand']:<5.0f} {x['thinking'][0]:>8.0f} -> {x['thinking'][1]:<5.0f} "
+                  f"{x['capped'][0]:>3} -> {x['capped'][1]:<3} {length.text(x)}{'  LONGER' if length.longer(x) else ''}")
+        if r["length"]:
+            print(f"output length over the {r['length']['cells']} right/wrong cells: {length.text(r['length'])}")
     if p := r["pooled"]:
         half = (p["ci95"][1] - p["ci95"][0]) / 2
         print(f"pooled right/wrong: n={p['n']} {p['delta']:+.2f} points [{p['ci95'][0]:+.2f}, {p['ci95'][1]:+.2f}] "

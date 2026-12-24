@@ -17,6 +17,9 @@ Verdict, the rules of Hibana's tools/lossy_gate.py over the paired cells of grad
              (docs/infer-bench.md, "Accuracy levels"). Needs no speed gain.
   rejected   any of: a cell significantly worse (p < 0.05, more losses than wins), the pooled set significantly
              worse, the pooled difference below -2.0 points, or the speed gain not above the noise (--speed-floor).
+             Where the candidate's answers are significantly longer (length.py: the pooled ratio's interval lies above
+             1), the gain judged is the net one, tok/s ratio over token ratio: the time an answer takes. Shorter answers
+             earn nothing, since a cut-off answer is short too.
   passed@Lk  not rejected otherwise.
   incomplete a level or required task did not run (data missing), no cell was graded, or no valid cell has a speed.
 `--level auto` escalates L1 -> L2 -> L3 while the result is close: not rejected and the pooled interval still allows a
@@ -29,7 +32,7 @@ import json
 import math
 from pathlib import Path
 
-from evals.infer_bench import baselines, corpora, grade
+from evals.infer_bench import baselines, corpora, grade, length
 from evals.infer_bench import spec as specs
 
 LEVELS = ("L1", "L2", "L3")
@@ -89,6 +92,8 @@ def verdict(cmp: dict, level: str, want: list[str], corpus_of: dict[str, str], s
     ran = {corpus_of.get(c["cell"]) for c in graded}
     missing = [c for c in want if c not in ran]
     pooled, gain = cmp["pooled"], speed_gain(cmp)
+    longer = cmp.get("length")
+    net = gain / longer["ratio"] if gain and length.longer(longer) else gain
     floor = 100 * 1.96 * math.sqrt(CHANGED / pooled["n"]) if pooled else None
     bad = [f"{c['cell']} {q['delta']:+.2f} points (p {q['p']:.3g})" for c in graded
            if (q := c["quality"])["p"] < 0.05 and q["losses"] > q["wins"]]
@@ -99,8 +104,9 @@ def verdict(cmp: dict, level: str, want: list[str], corpus_of: dict[str, str], s
     differ = any(c["quality"]["p"] < 0.05 for c in graded) or bool(pooled and pooled["p"] < 0.05)
     lossless = bool(graded) and not differ and floor is not None and -floor <= pooled["ci95"][0] <= pooled["ci95"][1] <= floor
     reasons = ["significantly worse: " + "; ".join(bad)] if bad else []
-    if not lossless and gain is not None and gain <= speed_floor:
-        reasons.append(f"no speed gain beyond the noise: x{gain:.3f}, not above x{speed_floor:.2f}")
+    if not lossless and net is not None and net <= speed_floor:
+        reasons.append(f"no speed gain beyond the noise: x{net:.3f}, not above x{speed_floor:.2f}"
+                       + (f" (x{gain:.3f} in tok/s, over answers {length.text(longer)} as long)" if net != gain else ""))
     if reasons:
         v = "rejected"
     elif not graded:
@@ -121,7 +127,9 @@ def verdict(cmp: dict, level: str, want: list[str], corpus_of: dict[str, str], s
                                                               for c in missing))
     if other := [c["cell"] for c in graded if c.get("same_prompts") is False]:
         reasons.append(f"the arms sent different prompts (their tags differ) in {', '.join(other)}: more noise in the pairs")
-    return {"level": level, "verdict": v, "reasons": reasons, "speed": gain, "floor": floor, "missing": missing,
+    if wordy := [f"{c['cell']} {length.text(c['length'])}" for c in cmp["cells"] if length.longer(c.get("length"))]:
+        reasons.append("longer answers: " + "; ".join(wordy))
+    return {"level": level, "verdict": v, "reasons": reasons, "speed": gain, "net_speed": net, "length": longer, "floor": floor, "missing": missing,
             "close": close(v, pooled)}
 
 
@@ -174,6 +182,7 @@ def live_level(args, level: str, store: Path) -> tuple[Path, Path, dict]:
 
 def line(r: dict) -> str:
     extra = [f"speed x{r['speed']:.3f}" if r["speed"] else "speed -",
+             *([f"length {length.text(r['length'])}"] if r.get("length") else []),
              f"floor +-{r['floor']:.2f} points" if r["floor"] is not None else "no pooled set"]
     return f"{r['level']}: {r['verdict']} ({', '.join(extra)})" + "".join(f"\n  {x}" for x in r["reasons"])
 

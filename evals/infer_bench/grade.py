@@ -185,6 +185,7 @@ def paired(base: dict, cand: dict) -> dict | None:
 
 def compare(base_dir: Path, cand_dir: Path) -> dict:
     from evals import suite
+    from evals.infer_bench import length
     from evals.infer_bench.run import load_cells
     meta = [json.loads((d / "run.json").read_text()) for d in (base_dir, cand_dir)]
     same_spec = meta[0]["spec_hash"] == meta[1]["spec_hash"]
@@ -197,7 +198,10 @@ def compare(base_dir: Path, cand_dir: Path) -> dict:
                "request_ratio": ratio(sb, sc, "per_request_tps_p50"),
                "tau": [(sb.get("spec") or {}).get("accept_length"), (sc.get("spec") or {}).get("accept_length")],
                "invalid": bool(sb.get("invalid") or sc.get("invalid")),
-               "same_prompts": same_prompts(base_dir / "cells" / name, cand_dir / "cells" / name)}
+               "same_prompts": None}
+        if same_spec:
+            logs = [log(d / "cells" / name) for d in (base_dir, cand_dir)]
+            row["same_prompts"], row["length"] = same_prompts(*logs), length.paired(*logs)
         if name in grades_b and name in grades_c and (q := paired(grades_b[name], grades_c[name])):
             pairs += q.pop("pairs", [])
             if q["p"] < 0.05 and q["losses"] > q["wins"]:
@@ -211,18 +215,22 @@ def compare(base_dir: Path, cand_dir: Path) -> dict:
     if pooled and pooled["delta"] < POOLED_FLOOR:
         worse.append(f"pooled: {pooled['delta']:+.2f} points, below {POOLED_FLOOR}")
     graded = any("quality" in r for r in rows)
+    lengths = [r["length"] for r in rows if r.get("length") and (r.get("quality") or {}).get("kind") == "binary"]
     return {"base": str(base_dir), "cand": str(cand_dir), "same_spec": same_spec, "cells": rows, "pooled": pooled,
+            "length": length.pooled(lengths),  # over the right/wrong cells: RULER's few long answers would swamp it
             "worse": worse, "verdict": ("worse" if worse else "not worse") if graded else "not graded"}
 
 
-def same_prompts(base: Path, cand: Path) -> bool | None:
+def log(cell: Path) -> list[dict]:
+    """A cell's logged requests; none for a sessions cell, whose turns replay recorded lengths."""
+    path = cell / "requests.jsonl"
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+
+
+def same_prompts(base: list[dict], cand: list[dict]) -> bool | None:
     """Whether two cells sent the same prompts, tags included (None: a log without them, as a sessions cell's). Prompts
     that differ only in their tag still flip greedy answers, which adds noise to a paired difference."""
-    sent = []
-    for cell in (base, cand):
-        log = cell / "requests.jsonl"
-        rows = [json.loads(x) for x in log.read_text().splitlines() if x.strip()] if log.exists() else []
-        sent.append({r["index"]: r.get("prompt_sha256") for r in rows if r.get("prompt_sha256")})
+    sent = [{r["index"]: r["prompt_sha256"] for r in rows if r.get("prompt_sha256")} for rows in (base, cand)]
     return sent[0] == sent[1] if all(sent) else None
 
 
