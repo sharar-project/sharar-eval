@@ -91,6 +91,32 @@ The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next 
 - Redrawn from the logged answers at these counts, a second `exact` run `holds` 3 times in 4 against one reference run, and
   its speed reads within 6% of 1. A method that truly loses a point is a coin toss: rule it in or out with a level below.
 
+### Before it: the damage check
+
+`infer-bench damage` rejects a bad lossy option in about 8 minutes, server start included, so that the scored run is spent on
+the others. It never passes one: likely text can still be wrong.
+
+```
+sharar-eval infer-bench run --url URL --preset damage --engine hibana --out runs/ib/d    # then stop the server
+sharar-eval infer-bench damage runs/ib/d --hibana PATH_OF_A_CLEAN_HIBANA_CHECKOUT
+```
+
+The lossy engine writes 100 replies. An `exact` engine from a checkout the agent does not edit reads their text and says, for
+each token, whether it is its own first choice there (top-1 agreement) and how much less likely than that choice it is
+(regret, in nats). Nothing the lossy engine reports about itself is read. Flash-Next on a GB10, one server start each:
+
+| Acceptance rule | Agreement, math / code | Regret, math / code | Points, math (400) / code (100) | Verdict |
+|---|---|---|---|---|
+| `exact` | 98.0% / 98.7% | 0.01 / 0.00 | reference | not rejected |
+| `fast` (3:2, s 0.5) | 92.4% / 97.2% | 0.10 / 0.04 | +0.8 / -6 | not rejected |
+| 4:4, s 1 | 88.6% / 94.3% | 0.20 / 0.09 | -2.5 / -9 | rejected |
+| 8:8, s 2 | 86.1% / 90.6% | 0.31 / 0.23 | -33 / -28 | rejected |
+
+A run is rejected when a greedy task's regret is above 0.15 with its whole 95% interval. The limit was set on this table: one
+model and one kind of loss, so check it again on another model, or on an option that is not an acceptance rule. Sampled
+reasoning has its own measures (surprise, tokens `exact` could not have sampled), which did not tell the last three rows
+apart and decide nothing.
+
 ## Principles
 
 1. **Real text only.** No random-token inputs: a drafter's speed depends on the text it drafts.

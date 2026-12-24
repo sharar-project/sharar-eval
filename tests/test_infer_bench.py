@@ -1155,6 +1155,9 @@ def test_damage_rebuilds_the_replies_and_weighs_them_by_reply(server, tmp_path):
     assert cells[0]["agreement"]["mean"] == pytest.approx(0.8) and cells[0]["regret"]["mean"] == pytest.approx(0.4)
     assert cells[0]["agreement"]["ci95"][0] < 0.55
     assert cells[1]["surprise"]["mean"] == 0 and cells[1]["outside"]["mean"] == pytest.approx(0.5)
+    assert damage.judge({"a": cells[0], "b": cells[1]})[0] == "not rejected"  # 0.4 nats, all of it from one reply of three
+    every = damage.summarize(work, greedy[:1] * 3 + sampled)
+    assert damage.judge(every)[0] == "rejected"
     log = tmp_path / "x" / "cells" / "mgsm-short-closed1" / "requests.jsonl"  # a prompt that is not the item's is refused
     log.write_text(log.read_text().replace('"prompt_sha256": "', '"prompt_sha256": "0', 1))
     with pytest.raises(SystemExit, match="cannot be made again"):

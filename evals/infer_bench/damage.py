@@ -15,6 +15,9 @@ again): token IDs, probabilities or an agreement the lossy engine reports about 
 - sampled cells: the surprise less the entropy `exact` expects at that point, 0 on average for a faithful sampler, above
   for a noisier one, below for one that plays safe; and the share of tokens `exact` could not have sampled at all.
 
+A run is rejected when the regret of a greedy cell is above LIMIT with its whole interval. The sampled measures are shown and
+decide nothing: they tell `fast` from `exact`, and not a harmful acceptance rule from a mild one.
+
 The intervals are over replies, since the tokens of one reply are not independent.
 """
 from __future__ import annotations
@@ -29,6 +32,9 @@ from evals.infer_bench import corpora, grade
 from evals.infer_bench import spec as specs
 
 VERSION = "infer-bench-damage-v1"
+# Nats per token. Flash-Next, regret on MGSM and code, then points lost on 400 and 100 of their questions:
+#   exact 0.01, 0.00; fast (accept 3:2) 0.10, 0.04: +0.8, -6; accept 4:4 0.20, 0.09: -2.5, -9; accept 8:8 0.31, 0.23: -33, -28
+LIMIT = 0.15
 
 
 def jobs(run: Path, limit: int | None = None) -> list[dict]:
@@ -86,6 +92,12 @@ def summarize(work: list[dict], rows: list[dict]) -> dict:
             for name in dict.fromkeys(j["cell"] for j in work)}
 
 
+def judge(cells: dict) -> tuple[str, list[str]]:
+    bad = [f"{name}: regret {c['regret']['mean']:.3f} nats, at least {c['regret']['ci95'][0]:.3f}, over the limit of {LIMIT}"
+           for name, c in cells.items() if "regret" in c and c["regret"]["ci95"][0] > LIMIT]
+    return ("rejected", bad) if bad else ("not rejected", ["this is not a pass: `score` decides"])
+
+
 def git(checkout: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -127,7 +139,7 @@ def render(d: dict) -> str:
         lines.append(f"  {name:<32} {c['replies']:>4} replies {c['tokens']:>7} tokens  "
                      + (f"top-1 agreement {pct(c['agreement'])}  regret {nats(c['regret'])}" if "regret" in c else
                         f"surprise {nats(c['surprise'])}  outside {pct(c['outside'])}"))
-    return "\n".join(lines)
+    return "\n".join([*lines, f"{d['verdict']}: " + "; ".join(d["reasons"])])
 
 
 def damage_cmd(args) -> int:
@@ -140,8 +152,10 @@ def damage_cmd(args) -> int:
     asked.write_text(json.dumps(work))
     subprocess.run([*command, str(asked.resolve()), str(answered.resolve())], env=env, cwd=checkout, check=True)
     got = json.loads(answered.read_text())
-    d = {"version": VERSION, "run": str(run), "judge": commit, **{k: got[k] for k in ("model", "config", "chunk", "load_s", "score_s")},
-         "cells": summarize(work, got["rows"])}
+    cells = summarize(work, got["rows"])
+    verdict, reasons = judge(cells)
+    d = {"version": VERSION, "verdict": verdict, "reasons": reasons, "limit": LIMIT, "run": str(run), "judge": commit, **{k: got[k] for k in ("model", "config", "chunk", "load_s", "score_s")},
+         "cells": cells}
     (run / "damage.json").write_text(json.dumps(d, indent=1) + "\n")
     print(render(d))
     return 0
