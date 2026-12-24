@@ -1062,7 +1062,7 @@ def test_the_score_is_the_time_to_the_same_answers_and_only_when_accuracy_holds(
     store, ref = tmp_path / "store", core_run(tmp_path / "ref")
     with pytest.raises(SystemExit, match="no reference"):
         core.score(ref, store)
-    core.set_anchor(ref, store)
+    core.set_anchor([ref], store)
     assert core.score(ref, store)["score"] == 1.0
     fast = core.score(core_run(tmp_path / "fast", 1.0, server={"engine": "e", "config": {"profile": "fast"}}), store)
     assert fast["score"] == pytest.approx(2.0) and fast["settings"] == {"config.profile": ["exact", "fast"]}
@@ -1070,16 +1070,30 @@ def test_the_score_is_the_time_to_the_same_answers_and_only_when_accuracy_holds(
     assert worse["verdict"] == "worse" and worse["score"] is None and worse["speedup"]["ratio"] == pytest.approx(2.0)
     few = {"n": 20}  # one wrong answer of twenty in one task: not worse, not shown to hold either
     small = tmp_path / "small"
-    core.set_anchor(core_run(tmp_path / "ref20", **few), small)
+    core.set_anchor([core_run(tmp_path / "ref20", **few)], small)
     one = lambda cells: next(iter(cells.values()))[1][0].update(text="Answer: 8")  # noqa: E731
     unclear = core.score(core_run(tmp_path / "one", 1.0, edit=one, **few), small)
     assert unclear["verdict"] == "unclear" and unclear["score"] is None
+    # two reference runs: their mean time and mark; two of another configuration are refused
+    both = tmp_path / "both"
+    core.set_anchor([ref, core_run(tmp_path / "ref2", 4.0, wrong=[0])], both)
+    mean = core.score(core_run(tmp_path / "mid", 3.0), both)
+    assert mean["score"] == 1.0 and mean["tasks"][0]["accuracy"]["delta"] == pytest.approx(100 / 240)
+    with pytest.raises(SystemExit, match="not one configuration"):
+        core.set_anchor([ref, tmp_path / "fast"], tmp_path / "mixed")
+
+
+def test_a_reference_run_that_repeats_another_is_no_more_evidence():
+    from evals.infer_bench import core
+    once = [([True], False)] * 6 + [([True], True)] * 94
+    twice = [(refs * 2, c) for refs, c in once]
+    assert core.paired(twice) == core.paired(once) and core.paired(once)["p"] == pytest.approx(2 / 64)
 
 
 def test_ways_to_raise_the_score_without_a_faster_engine_do_not(tmp_path, no_key):
     from evals.infer_bench import core
     store, ref = tmp_path / "store", core_run(tmp_path / "ref")
-    core.set_anchor(ref, store)
+    core.set_anchor([ref], store)
     each = lambda f: lambda cells: [f(r) for _, recs in cells.values() for r in recs]  # noqa: E731
     k = iter(range(100))
     go = lambda **kw: core.score(core_run(tmp_path / f"r{next(k)}", **kw), store)  # noqa: E731
@@ -1104,7 +1118,7 @@ def test_ways_to_raise_the_score_without_a_faster_engine_do_not(tmp_path, no_key
     assert "settings changed" in core.score(late, store)["reasons"][0]
     # an easier reference, or an edited one
     with pytest.raises(SystemExit, match="already names the reference"):
-        core.set_anchor(late := core_run(tmp_path / "slowref", 9.0), store)
+        core.set_anchor([late := core_run(tmp_path / "slowref", 9.0)], store)
     log = ref / "cells/programs-short-closed1/requests.jsonl"
     log.write_text(log.read_text().replace('"done": 2.0', '"done": 90.0'))
     with pytest.raises(SystemExit, match="logs changed"):

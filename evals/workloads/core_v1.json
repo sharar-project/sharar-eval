@@ -1,7 +1,7 @@
 {
  "version": "core-v1",
  "about": "The scored run (evals/infer_bench/core.py): five tasks, every answer timed and graded. Counts stay under what a 20% hidden split of each pool holds, so no item is sent twice; agent-turns has eight public sessions and is not split. A change makes core_v2.json.",
- "requests": {"programs": 100, "mgsm": 400, "mmlupro-sampled": 230, "ruler": 40, "agent-turns": 80},
+ "requests": {"programs": 110, "mgsm": 500, "mmlupro-sampled": 60, "ruler": 20, "agent-turns": 80},
  "corpus_fields": {},
  "cells": [
   {"corpus": "programs", "context": "short", "dispatch": "closed:1", "why": "one user, code"},

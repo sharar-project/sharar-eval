@@ -65,6 +65,7 @@ score. It holds to three rules.
 | Write more easy text, or reason at length | Longer answers take longer |
 | Answer carefully when graded, cut corners when timed | They are the same requests |
 | Fail, drop or cut short the slow questions | A failed or missing request refuses the run; a cut answer is wrong |
+| Average in a copy of a reference run | A task is worse only if it is against each reference run alone |
 | Lose a little accuracy in each of many changes | The reference is fixed, so the losses add up against one 2-point limit |
 | Pick a slow reference, or edit its log | `anchor` sets one per model, with the hash of its logs, and does not replace it |
 | Change the engine between tasks | Its own account of its settings is read before and after |
@@ -74,13 +75,21 @@ Two gaps are left. The datasets are public, so an engine could carry their answe
 turns are not split, as there are eight sessions, and are graded for a well-formed call only.
 
 ```
-sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/ref   # on `exact`
-sharar-eval infer-bench anchor runs/ib/ref
+sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/ref1   # on `exact`; again into ref2
+sharar-eval infer-bench anchor runs/ib/ref1 runs/ib/ref2
 sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/x
 sharar-eval infer-bench score runs/ib/x
 ```
 
-The counts in `evals/workloads/core_v1.json` are a first guess, to be set from the noise of repeated runs.
+The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next on a GB10, `exact` twice and `fast`:
+
+- Two `exact` runs are not alike: with four requests in flight 6% of the answers changed between right and wrong, with one
+  none did, and the length of a sampled reasoning differs as much between them as between `exact` and `fast`. So the reference
+  is two runs, whose times and marks are averaged. It is made once, so only a candidate's own time slows an iteration.
+- Reasoning took about 60 of `fast`'s 80 minutes and gave a quarter of the answers. At 60 questions instead of 230, with more of
+  the cheap ones, a run is about 35 minutes on `fast` (estimated from the time per question) and 75 on `exact`.
+- Redrawn from the logged answers at these counts, a second `exact` run `holds` 3 times in 4 against one reference run, and
+  its speed reads within 6% of 1. A method that truly loses a point is a coin toss: rule it in or out with a level below.
 
 ## Principles
 

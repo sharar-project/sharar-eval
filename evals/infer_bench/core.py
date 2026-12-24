@@ -1,8 +1,8 @@
 """The scored run: how much sooner an engine answers the same questions than a fixed reference, provided it still
 answers them as well.
 
-    sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/ref
-    sharar-eval infer-bench anchor runs/ib/ref             # once per model: the reference every later run is scored against
+    sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/ref1   # and ref2
+    sharar-eval infer-bench anchor runs/ib/ref1 runs/ib/ref2   # once per model: what every later run is scored against
     sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/x
     sharar-eval infer-bench score runs/ib/x                # writes runs/ib/x/score.json
 
@@ -13,6 +13,9 @@ Speed: per task, the seconds the reference spent on the items over the seconds t
 sending each request to its last byte as the client's clock reads them; the score is the geometric mean over the tasks,
 with a 95% interval. No token count enters it: an engine that reports more tokens gains nothing, and one whose answers
 run longer pays for them.
+
+The reference is one exact run or several: an item's reference time and mark are their means. Sampled reasoning differs as
+much between two exact runs as between exact and a lossy one, and the reference's half of that noise is paid for once.
 
 Accuracy: the same items paired, right or wrong (RULER: right at 100), over all tasks. It
   holds    when the 95% interval of the difference stays above -MARGIN points and no task is significantly worse
@@ -36,7 +39,7 @@ import json
 import math
 from pathlib import Path
 
-from evals.infer_bench import grade, length
+from evals.infer_bench import grade, length, metrics
 from evals.infer_bench import spec as specs
 
 VERSION = "infer-bench-score-v1"
@@ -83,30 +86,38 @@ def meta_of(run: Path) -> dict:
     return json.loads((run / "run.json").read_text())
 
 
-def set_anchor(run: Path, store: Path) -> Path:
-    """Make a finished core run the reference of its spec and model; there is one, and it is not replaced."""
-    meta = meta_of(run)
-    if bad := problems(run, meta):
-        raise SystemExit("infer-bench: not a reference: " + "; ".join(bad))
+def set_anchor(runs: list[Path], store: Path) -> Path:
+    """Make finished core runs of one configuration the reference of their spec and model; it is not replaced."""
+    metas = [meta_of(run) for run in runs]
+    meta = metas[0]
+    prints = [fingerprint(run) for run in runs]
+    for run, m in zip(runs, metas):
+        if bad := problems(run, m):
+            raise SystemExit(f"infer-bench: {run} is not a reference: " + "; ".join(bad))
+        if other := [k for k in ("spec_hash", "model") if m[k] != meta[k]] + list(differences(meta.get("server"), m.get("server"))):
+            raise SystemExit(f"infer-bench: {runs[0]} and {run} are not one configuration: {', '.join(other)}")
+    if len(set(prints)) < len(prints):
+        raise SystemExit("infer-bench: the same run is given twice")
     path = anchor_path(store, meta)
     if path.exists():
-        raise SystemExit(f"infer-bench: {path} already names the reference {json.loads(path.read_text())['run']}; "
+        raise SystemExit(f"infer-bench: {path} already names the reference {json.loads(path.read_text())['runs']}; "
                          "another one makes every earlier score incomparable, so remove the file by hand to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"run": str(run.resolve()), "sha256": fingerprint(run), "model": meta["model"],
+    path.write_text(json.dumps({"runs": [str(run.resolve()) for run in runs], "sha256": prints, "model": meta["model"],
                                 "spec_hash": meta["spec_hash"], "settings": settings(meta.get("server"))}, indent=1) + "\n")
     return path
 
 
-def anchor(store: Path, meta: dict) -> Path:
+def anchor(store: Path, meta: dict) -> list[Path]:
     path = anchor_path(store, meta)
     if not path.is_file():
-        raise SystemExit(f"infer-bench: no reference for this spec and model ({path}): `infer-bench anchor RUN` sets it")
+        raise SystemExit(f"infer-bench: no reference for this spec and model ({path}): `infer-bench anchor RUN...` sets it")
     a = json.loads(path.read_text())
-    run = Path(a["run"])
-    if not (run / "run.json").is_file() or fingerprint(run) != a["sha256"]:
-        raise SystemExit(f"infer-bench: the reference {run} is gone or its logs changed since it was set")
-    return run
+    runs = [Path(run) for run in a["runs"]]
+    for run, sha256 in zip(runs, a["sha256"]):
+        if not (run / "run.json").is_file() or fingerprint(run) != sha256:
+            raise SystemExit(f"infer-bench: the reference {run} is gone or its logs changed since it was set")
+    return runs
 
 
 def problems(run: Path, meta: dict) -> list[str]:
@@ -131,31 +142,48 @@ def right(score) -> bool:
     return score if isinstance(score, bool) else score >= 100.0
 
 
-def task(ref: Path, run: Path) -> dict:
-    """One cell of both runs: seconds and answers over the items they share."""
+def paired(marks: list[tuple[list[bool], bool]]) -> dict:
+    """(each reference run's mark, the candidate's) per item: the difference to the references' mean in points, with its 95%
+    interval over the items. p is McNemar's against each reference alone, the largest: exact runs can repeat each other to
+    the letter, and a copy is no second witness."""
     from evals import suite
-    a, b = grade.log(ref), grade.log(run)
-    if grade.same_prompts(a, b) is not True:
+    n, cand = len(marks), [c for _, c in marks]
+    base = [sum(r) / len(r) for r, _ in marks]
+    diffs = [c - b for b, c in zip(base, cand)]
+    d = sum(diffs) / n
+    half = 1.96 * math.sqrt(sum((x - d) ** 2 for x in diffs)) / n
+    return {"n": n, "base": sum(base) / n, "cand": sum(cand) / n, "delta": 100 * d, "ci95": [100 * (d - half), 100 * (d + half)],
+            "wins": sum(x > 0 for x in diffs), "losses": sum(x < 0 for x in diffs),
+            "p": max(suite.mcnemar(list(one), cand)["p"] for one in zip(*(r for r, _ in marks)))}
+
+
+def task(refs: list[Path], run: Path) -> dict:
+    """One cell of the run and the reference runs: seconds, tokens and answers over the items they share."""
+    logs = [grade.log(d) for d in (*refs, run)]
+    if any(grade.same_prompts(log, logs[-1]) is not True for log in logs[:-1]):
         return {"cell": run.name, "error": "its prompts are not the reference's"}
-    marks = [{k: right(s) for k, (_, s) in grade.once(grade.grade_cell(d, write=False)).items()} for d in (ref, run)]
-    seconds = [{r["index"]: r["done"] - r["sent"] for r in rs} for rs in (a, b)]
-    keys = sorted(set(marks[0]) & set(marks[1]))
-    ta, tb = ([s[k] for k in keys] for s in seconds)
-    pairs = [(marks[0][k], marks[1][k]) for k in keys]
+    marks = [{i: right(s) for i, (_, s) in grade.once(grade.grade_cell(d, write=False)).items()} for d in (*refs, run)]
+    keys, k = sorted(set.intersection(*map(set, marks))), len(refs)
+
+    def both(value) -> tuple[list[float], list[float]]:
+        per = [{r["index"]: value(r) for r in log} for log in logs]
+        return [sum(p[i] for p in per[:k]) / k for i in keys], [per[k][i] for i in keys]
+    ta, tb = both(lambda r: r["done"] - r["sent"])
+    wrote = both(lambda r: metrics.tokens(r) or 0)
+    pairs = [([m[i] for m in marks[:k]], marks[k][i]) for i in keys]
     return {"cell": run.name, "n": len(keys), "seconds": [round(sum(ta), 1), round(sum(tb), 1)],
-            "speedup": length.ratio(tb, ta), "accuracy": suite.paired_acc(*map(list, zip(*pairs))), "pairs": pairs,
-            "length": length.paired(a, b)}
+            "speedup": length.ratio(tb, ta), "accuracy": paired(pairs), "pairs": pairs,
+            "length": length.ratio(*wrote) if all(map(sum, wrote)) else None}
 
 
 def judge(tasks: list[dict]) -> tuple[str, dict, list[str]]:
     """The accuracy verdict over the tasks, the pooled difference, and the reasons."""
-    from evals import suite
-    pooled = suite.paired_acc(*map(list, zip(*[p for t in tasks for p in t["pairs"]])))
+    pooled = paired([p for t in tasks for p in t["pairs"]])
     worse = [f"{t['cell']} {q['delta']:+.1f} points (p {q['p']:.2g})" for t in tasks
-             if (q := t["accuracy"])["p"] < TASK_P / len(tasks) and q["losses"] > q["wins"]]
+             if (q := t["accuracy"])["p"] < TASK_P / len(tasks) and q["delta"] < 0]
     lo, hi = pooled["ci95"]
     said = f"{pooled['delta']:+.2f} points [{lo:+.2f}, {hi:+.2f}] over {pooled['n']} answers"
-    if pooled["p"] < 0.05 and pooled["losses"] > pooled["wins"] or pooled["delta"] < -MARGIN:
+    if pooled["p"] < 0.05 and pooled["delta"] < 0 or pooled["delta"] < -MARGIN:
         worse.append(said)
     if worse:
         return "worse", pooled, worse
@@ -170,9 +198,9 @@ def score(run: Path, store: Path) -> dict:
            "score": None, "speedup": None, "accuracy": None}
     if bad := problems(run, meta):
         return {**out, "verdict": "refused", "reasons": bad}
-    ref = anchor(store, meta)
-    base = meta_of(ref)
-    tasks = [task(ref / "cells" / d.name, d) for d in sorted((run / "cells").iterdir())]
+    refs = anchor(store, meta)
+    base = meta_of(refs[0])
+    tasks = [task([ref / "cells" / d.name for ref in refs], d) for d in sorted((run / "cells").iterdir())]
     if bad := [f"{t['cell']}: {t['error']}" for t in tasks if "error" in t]:
         return {**out, "verdict": "refused", "reasons": bad}
     verdict, pooled, reasons = judge(tasks)
@@ -181,7 +209,7 @@ def score(run: Path, store: Path) -> dict:
         del t["pairs"]
     return {**out, "verdict": verdict, "reasons": reasons, "score": round(speed["ratio"], 4) if verdict == "holds" else None,
             "speedup": {"ratio": round(speed["ratio"], 4), "ci95": [round(x, 4) for x in speed["ci95"]]},
-            "accuracy": pooled, "reference": str(ref), "settings": differences(base.get("server"), meta.get("server")),
+            "accuracy": pooled, "reference": [str(ref) for ref in refs], "settings": differences(base.get("server"), meta.get("server")),
             "tasks": tasks}
 
 
@@ -193,7 +221,7 @@ def render(s: dict) -> str:
                      f"{length.text(t['speedup'])}  right {100 * q['base']:.1f} -> {100 * q['cand']:.1f}"
                      + (f"  tokens x{x['ratio']:.2f}" if x else ""))
     if s["speedup"]:
-        lines.append(f"  answers {length.text(s['speedup'])} as fast as {s['reference']}")
+        lines.append(f"  answers {length.text(s['speedup'])} as fast as {', '.join(s['reference'])}")
     lines += [f"  {k}: {a!r} -> {b!r}" for k, (a, b) in s.get("settings", {}).items()]
     lines.append(f"accuracy {s['verdict']}: " + "; ".join(s["reasons"]) if s["verdict"] != "refused"
                  else "refused: " + "; ".join(s["reasons"]))
@@ -209,7 +237,7 @@ def store_of(args) -> Path:
 
 
 def anchor_cmd(args) -> int:
-    print(f"reference set: {set_anchor(Path(args.run), store_of(args))}")
+    print(f"reference set: {set_anchor([Path(run) for run in args.run], store_of(args))}")
     return 0
 
 
@@ -222,8 +250,8 @@ def score_cmd(args) -> int:
 
 def add_parser(sub) -> None:
     for name, fn, about in (("score", score_cmd, "a core run against the reference: one number, or why there is none"),
-                            ("anchor", anchor_cmd, "make a core run the fixed reference of its spec and model")):
+                            ("anchor", anchor_cmd, "make core runs of `exact` the fixed reference of their spec and model")):
         p = sub.add_parser(name, help=about)
-        p.add_argument("run")
+        p.add_argument("run", **({"nargs": "+"} if name == "anchor" else {}))
         p.add_argument("--baselines", help="the store (default: $HIBANA_RESULTS/infer-bench/baselines)")
         p.set_defaults(fn=fn)
