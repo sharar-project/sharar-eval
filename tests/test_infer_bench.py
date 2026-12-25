@@ -1068,6 +1068,8 @@ def test_the_score_is_the_time_to_the_same_answers_and_only_when_accuracy_holds(
     assert fast["score"] == pytest.approx(2.0) and fast["settings"] == {"config.profile": ["exact", "fast"]}
     worse = core.score(core_run(tmp_path / "worse", 1.0, wrong=range(0, 120, 20)), store)  # 5 points in every task
     assert worse["verdict"] == "worse" and worse["score"] is None and worse["speedup"]["ratio"] == pytest.approx(2.0)
+    long = lambda cells: [recs[0].update(done=recs[0]["done"] + 400) for _, recs in cells.values()]  # noqa: E731
+    assert core.score(core_run(tmp_path / "long", edit=long), store)["speedup"]["ratio"] > 0.95  # one answer as long as all others
     few = {"n": 20}  # one wrong answer of twenty in one task: not worse, not shown to hold either
     small = tmp_path / "small"
     core.set_anchor([core_run(tmp_path / "ref20", **few)], small)

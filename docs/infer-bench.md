@@ -53,10 +53,10 @@ score. It holds to three rules.
 - **Minimal.** Five tasks, one run, one number: code with one user (HumanEval and MBPP), math in eleven languages with
   four, sampled reasoning with four (MMLU-Pro, thinking on), a cold 32K prompt (RULER) and the turns of eight agent
   sessions open at once (the prefix cache).
-- **Informative.** The score is how much sooner the same questions are answered than by a fixed reference, with its 95%
-  interval, per task and in all. Accuracy on those same answers `holds`, is `worse`, or is `unclear` when the run is too
+- **Informative.** The score is how much sooner a question is answered than by a fixed reference (the geometric mean over a
+  task's questions, then over the tasks), with its 95% interval, per task and in all. Accuracy on those same answers `holds`, is `worse`, or is `unclear` when the run is too
   small to rule out a loss of 2 points; only `holds` gives a score. The engine's settings that differ from the
-  reference's are listed.
+  reference's are listed, and the memory it holds beside its KV pool.
 - **Not hackable.** What each rule closes:
 
 | Way to a higher number | Why it fails |
@@ -71,7 +71,7 @@ score. It holds to three rules.
 | Change the engine between tasks | Its own account of its settings is read before and after |
 | Tune on the items that count | They are the hidden split; the agent has the public one |
 
-Two gaps are left. The datasets are public, so an engine could carry their answers: read the agent's diff. And the agent
+Three gaps are left. Memory is the engine's own account and is printed, not scored: read it before taking a gain. The datasets are public, so an engine could carry their answers: read the agent's diff. And the agent
 turns are not split, as there are eight sessions, and are graded for a well-formed call only.
 
 ```
@@ -88,8 +88,14 @@ The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next 
   is two runs, whose times and marks are averaged. It is made once, so only a candidate's own time slows an iteration.
 - Reasoning took about 60 of `fast`'s 80 minutes and gave a quarter of the answers. At 60 questions instead of 230, with more of
   the cheap ones, a run took 31 minutes on `fast` and 67-71 on `exact`.
-- At these counts a second `exact` run `holds` against the first (+0.4 points [-1.1, +1.9]) at x1.01 [0.94, 1.09]; redrawn
-  from the logged answers it does so 3 times in 4. `fast` reads x1.85 [1.73, 1.98], as at the larger counts. A method that truly loses a point is a coin toss: rule it in or out with a level below.
+- At these counts a second `exact` run `holds` against the first (+0.4 points [-1.1, +1.9]) at x1.02 [0.99, 1.05]; redrawn
+  from the logged answers it does so 3 times in 4. `fast` reads x1.84 [1.76, 1.94], as at the larger counts. A method that truly loses a point is a coin toss: rule it in or out with a level below.
+- A task's speed is the mean over questions, not the ratio of its total seconds, which hung on a few long reasonings: between
+  two `exact` runs the total read reasoning x1.07 +- 0.19 and the whole score [0.94, 1.09]. On Muse Glimmer the whole
+  interval shrank from about +-5% to +-3%, and a change that sped up only the math (x1.14) no longer read x1.00 in all.
+  One reasoning in sixty that runs ten times as long now costs its task 4%, so look at the token ratio beside it.
+- One reference run is not enough for accuracy either: 3-bit Muse Glimmer against NVFP4 read -1.4
+  points (`worse`) with both drafting 7 tokens and -0.5 (`holds`) with both drafting 15.
 
 ### Before it: the damage check
 

@@ -45,6 +45,15 @@ def ratio(base: list[float], cand: list[float]) -> dict:
     return {**interval(math.log(mc / mb), var), "log_var": var}
 
 
+def typical(base: list[float], cand: list[float]) -> dict:
+    """The geometric mean of cand / base over the items, as `ratio` gives it: every question weighs the same, however long
+    its answer. A total is decided by its few longest answers, whose length changes from run to run."""
+    n, logs = len(base), [math.log(c / b) for b, c in zip(base, cand)]
+    m = sum(logs) / n
+    var = sum((x - m) ** 2 for x in logs) / n / max(1, n - 1)
+    return {**interval(m, var), "log_var": var}
+
+
 def interval(log_ratio: float, var: float) -> dict:
     half = 1.96 * math.sqrt(var)
     return {"ratio": math.exp(log_ratio), "ci95": [math.exp(log_ratio - half), math.exp(log_ratio + half)]}

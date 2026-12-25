@@ -9,9 +9,9 @@ answers them as well.
 `--preset core` sends the five tasks of evals/workloads/core_v1.json. Each request is timed and graded, so there is no
 accuracy run an engine could answer with more care than the timed one.
 
-Speed: per task, the seconds the reference spent on the items over the seconds the run spent on the same items, from
-sending each request to its last byte as the client's clock reads them; the score is the geometric mean over the tasks,
-with a 95% interval. No token count enters it: an engine that reports more tokens gains nothing, and one whose answers
+Speed: per question, the seconds the reference took over the seconds the run took, from sending the request to its last
+byte as the client's clock reads them; a task is the geometric mean over its questions and the score that over the
+tasks, with a 95% interval. A ratio of total seconds would hang on the few longest answers. No token count enters it: an engine that reports more tokens gains nothing, and one whose answers
 run longer pays for them.
 
 The reference is one exact run or several: an item's reference time and mark are their means. Sampled reasoning differs as
@@ -29,6 +29,9 @@ stored, with the sha256 of its logs: a run cannot choose an easier one, nor the 
 small losses would add up unseen. The settings the two servers reported about themselves are compared and every
 difference is listed, whatever --engine-version says.
 
+Memory: what the two engines say they hold beside their KV and state pools is printed, not scored: a second copy of the
+weights is speed bought with room for conversations, and only the engine can say how much.
+
 What this cannot see: an engine that recognises the public datasets behind the tasks and carries their answers. The
 hidden split hides which items count, not that they exist. Read an improving agent's diff.
 """
@@ -42,7 +45,7 @@ from pathlib import Path
 from evals.infer_bench import grade, length, metrics
 from evals.infer_bench import spec as specs
 
-VERSION = "infer-bench-score-v1"
+VERSION = "infer-bench-score-v2"
 MARGIN = 2.0  # points of accuracy a run may lose against the reference, in all, however many changes it took
 TASK_P = 0.05  # over the tasks together (Bonferroni), so a harmless run is not rejected for having five of them
 
@@ -66,6 +69,12 @@ def settings(info: dict | None) -> dict:
 def differences(a: dict | None, b: dict | None) -> dict[str, list]:
     x, y = settings(a), settings(b)
     return {k: [x.get(k), y.get(k)] for k in sorted({*x, *y}) if x.get(k) != y.get(k)}
+
+
+def held(info: dict | None) -> float | None:
+    """GiB an engine reports holding beside its KV and state pools, which take whatever is left."""
+    ledger = (info or {}).get("ledger_gib")
+    return round(sum(v for k, v in ledger.items() if k not in ("kv_pool", "state_pool")), 1) if ledger else None
 
 
 def fingerprint(run: Path) -> str:
@@ -172,7 +181,7 @@ def task(refs: list[Path], run: Path) -> dict:
     wrote = both(lambda r: metrics.tokens(r) or 0)
     pairs = [([m[i] for m in marks[:k]], marks[k][i]) for i in keys]
     return {"cell": run.name, "n": len(keys), "seconds": [round(sum(ta), 1), round(sum(tb), 1)],
-            "speedup": length.ratio(tb, ta), "accuracy": paired(pairs), "pairs": pairs,
+            "speedup": length.typical(tb, ta), "accuracy": paired(pairs), "pairs": pairs,
             "length": length.ratio(*wrote) if all(map(sum, wrote)) else None}
 
 
@@ -210,6 +219,7 @@ def score(run: Path, store: Path) -> dict:
     return {**out, "verdict": verdict, "reasons": reasons, "score": round(speed["ratio"], 4) if verdict == "holds" else None,
             "speedup": {"ratio": round(speed["ratio"], 4), "ci95": [round(x, 4) for x in speed["ci95"]]},
             "accuracy": pooled, "reference": [str(ref) for ref in refs], "settings": differences(base.get("server"), meta.get("server")),
+            "memory_gib": [held(base.get("server")), held(meta.get("server"))],
             "tasks": tasks}
 
 
@@ -222,6 +232,8 @@ def render(s: dict) -> str:
                      + (f"  tokens x{x['ratio']:.2f}" if x else ""))
     if s["speedup"]:
         lines.append(f"  answers {length.text(s['speedup'])} as fast as {', '.join(s['reference'])}")
+    if None not in (memory := s.get("memory_gib") or [None]):
+        lines.append(f"  memory beside the KV pool {memory[0]:.1f} -> {memory[1]:.1f} GiB, by the engine's own account (not scored)")
     lines += [f"  {k}: {a!r} -> {b!r}" for k, (a, b) in s.get("settings", {}).items()]
     lines.append(f"accuracy {s['verdict']}: " + "; ".join(s["reasons"]) if s["verdict"] != "refused"
                  else "refused: " + "; ".join(s["reasons"]))
