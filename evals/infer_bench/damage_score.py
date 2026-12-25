@@ -23,8 +23,12 @@ import time
 CHUNK = 512  # rows a forward: far above the 64 where Hibana's lossy decode paths start
 
 
-def reply_ids(tok, job: dict) -> list[int]:
+def reply_ids(tok, job: dict, chat_format: str) -> list[int]:
+    """The reply as the model wrote it, put back from the parts the API split it into."""
     think, text = job["reasoning"], job["text"]
+    if chat_format == "muse":  # a message to itself, then one to the user
+        said = [f" to={to}<|message|>{x}" for to, x in (("self", think), ("user", text)) if x]
+        return tok.encode("<|eom|><|start|>assistant".join(said))
     return tok.encode(think + ("</think>" if think and text else "") + text)
 
 
@@ -54,15 +58,15 @@ def sampled_rows(logp, tokens, stops, temperature: float, top_k: int, top_p: flo
     return (-own - entropy).where(~outside, 0.0), outside
 
 
-def score(ex, model, tok, template, stops, job: dict, chunks) -> dict:
+def score(ex, model, tok, template, served, job: dict, chunks) -> dict:
     import torch
     prompt = tok.encode(template.render(job["messages"], enable_thinking=job["thinking"]))
     if job["prompt_tokens"] is not None and len(prompt) != job["prompt_tokens"]:
         return {"error": f"the prompt is {len(prompt)} tokens here and was {job['prompt_tokens']} there"}
-    reply = reply_ids(tok, job)
+    reply = reply_ids(tok, job, served.chat_format)
     ids = prompt + reply
     targets = torch.tensor(ids[1:] + ([-1] if job["finish"] == "stop" else []), device="cuda")
-    lo, stop, s, out = len(prompt) - 1, torch.tensor(stops, device="cuda"), job["sampling"], []
+    lo, stop, s, out = len(prompt) - 1, torch.tensor(served.stop_token_ids, device="cuda"), job["sampling"], []
     for row, logp in chunks(ex, model, ids, CHUNK, len(prompt)):
         a, b = max(lo, row), min(row + logp.shape[0], len(targets))
         if a >= b:
@@ -97,7 +101,7 @@ def main(jobs_path: str, out_path: str) -> int:
     tok, template = served.tokenizer(snap), served.chat_template(snap)
     loaded = time.perf_counter()
     print(f"loaded in {loaded - started:.0f} s", flush=True)
-    rows = [score(ex, model, tok, template, list(served.stop_token_ids), j, logprob_chunks) for j in jobs]
+    rows = [score(ex, model, tok, template, served, j, logprob_chunks) for j in jobs]
     with open(out_path, "w") as f:
         json.dump({"model": f"{served.model_id}@{served.model_revision}", "config": cfg.describe(), "chunk": CHUNK,
                    "load_s": round(loaded - started, 1), "score_s": round(time.perf_counter() - loaded, 1), "rows": rows}, f)
