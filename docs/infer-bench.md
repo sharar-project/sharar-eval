@@ -87,9 +87,9 @@ The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next 
   none did, and the length of a sampled reasoning differs as much between them as between `exact` and `fast`. So the reference
   is two runs, whose times and marks are averaged. It is made once, so only a candidate's own time slows an iteration.
 - Reasoning took about 60 of `fast`'s 80 minutes and gave a quarter of the answers. At 60 questions instead of 230, with more of
-  the cheap ones, a run is about 35 minutes on `fast` (estimated from the time per question) and 75 on `exact`.
-- Redrawn from the logged answers at these counts, a second `exact` run `holds` 3 times in 4 against one reference run, and
-  its speed reads within 6% of 1. A method that truly loses a point is a coin toss: rule it in or out with a level below.
+  the cheap ones, a run took 31 minutes on `fast` and 67-71 on `exact`.
+- At these counts a second `exact` run `holds` against the first (+0.4 points [-1.1, +1.9]) at x1.01 [0.94, 1.09]; redrawn
+  from the logged answers it does so 3 times in 4. `fast` reads x1.85 [1.73, 1.98], as at the larger counts. A method that truly loses a point is a coin toss: rule it in or out with a level below.
 
 ### Before it: the damage check
 
