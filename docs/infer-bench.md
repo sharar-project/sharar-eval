@@ -81,6 +81,21 @@ sharar-eval infer-bench run --url URL --preset core --split hidden --engine hiba
 sharar-eval infer-bench score runs/ib/x
 ```
 
+One number says whether a change is faster; what to serve is a choice between speed, accuracy and memory. `infer-bench
+frontier RUN...` lists runs by all three and marks each that no other beats: more memory is fine where it buys speed or
+accuracy. One run beats another when it is no worse in any of them as measured, and beyond the noise faster or more accurate, or
+smaller by over 1 GiB. A run whose accuracy does not hold is never on the frontier, so speed cannot be bought with it. Mixed 3-bit
+Muse Glimmer on a GB10, against the NVFP4 release at `exact`:
+
+| | Run | As fast as the reference | Accuracy, points | GiB beside the KV pool |
+|---|---|---|---|---|
+| * | 3-bit, prefill copies, relaxed acceptance | x1.24 [1.20, 1.28] | -0.39 [-1.38, +0.60] | 34.8 |
+| * | 3-bit, prefill copies, exact acceptance | x1.15 [1.12, 1.19] | -0.13 [-1.24, +0.98] | 35.1 |
+| * | NVFP4 with the same settings | x1.13 [1.09, 1.17] | +0.13 [-0.92, +1.18] | 23.7 |
+| * | NVFP4, `exact` | reference | reference | 19.8 |
+| | 3-bit, untuned loader | x0.67 [0.65, 0.69] | -0.52 [-1.60, +0.56] | 19.5 |
+| | BF16 | x0.35 [0.34, 0.36] | +0.00 [-1.02, +1.02] | 55.3 |
+
 The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next on a GB10, `exact` twice and `fast`:
 
 - Two `exact` runs are not alike: with four requests in flight 6% of the answers changed between right and wrong, with one

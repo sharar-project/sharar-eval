@@ -5,6 +5,7 @@ answers them as well.
     sharar-eval infer-bench anchor runs/ib/ref1 runs/ib/ref2   # once per model: what every later run is scored against
     sharar-eval infer-bench run --url URL --preset core --split hidden --engine hibana --out runs/ib/x
     sharar-eval infer-bench score runs/ib/x                # writes runs/ib/x/score.json
+    sharar-eval infer-bench frontier runs/ib/*             # which settings nothing else beats
 
 `--preset core` sends the five tasks of evals/workloads/core_v1.json. Each request is timed and graded, so there is no
 accuracy run an engine could answer with more care than the timed one.
@@ -30,7 +31,10 @@ small losses would add up unseen. The settings the two servers reported about th
 difference is listed, whatever --engine-version says.
 
 Memory: what the two engines say they hold beside their KV and state pools is printed, not scored: a second copy of the
-weights is speed bought with room for conversations, and only the engine can say how much.
+weights is speed bought with room for conversations, and only the engine can say how much. `frontier` weighs the three
+against each other: of the runs whose accuracy holds, it keeps each that no other beats. One beats another when it is no
+worse in speed, accuracy or memory as measured and, on the answers both gave, faster or more accurate beyond the noise, or
+smaller by more than MEMORY.
 
 What this cannot see: an engine that recognises the public datasets behind the tasks and carries their answers. The
 hidden split hides which items count, not that they exist. Read an improving agent's diff.
@@ -47,6 +51,7 @@ from evals.infer_bench import spec as specs
 
 VERSION = "infer-bench-score-v2"
 MARGIN = 2.0  # points of accuracy a run may lose against the reference, in all, however many changes it took
+MEMORY = 1.0  # GiB under which two engines hold the same: launches of one configuration differ by some tenths
 TASK_P = 0.05  # over the tasks together (Bonferroni), so a harmless run is not rejected for having five of them
 
 
@@ -223,6 +228,48 @@ def score(run: Path, store: Path) -> dict:
             "tasks": tasks}
 
 
+def beats(a: dict, b: dict) -> list[str]:
+    """What the scored run `a` does better than `b`, when it does nothing worse; else nothing."""
+    size = [s["memory_gib"][1] for s in (a, b)]
+    if a["speedup"]["ratio"] < b["speedup"]["ratio"] or a["accuracy"]["delta"] < b["accuracy"]["delta"]:
+        return []
+    if None in size or size[0] - size[1] > MEMORY:
+        return []
+    tasks = [task([Path(b["run"]) / "cells" / d.name], d) for d in sorted((Path(a["run"]) / "cells").iterdir())]
+    if any("error" in t for t in tasks):
+        return []
+    speed, right = length.pooled([t["speedup"] for t in tasks]), paired([p for t in tasks for p in t["pairs"]])
+    return ([f"faster, {length.text(speed)}"] if speed["ci95"][0] > 1 else []) + (
+        [f"more accurate, {right['delta']:+.2f} points"] if right["ci95"][0] > 0 and right["p"] < 0.05 else []) + (
+        [f"{size[1] - size[0]:.1f} GiB smaller"] if size[1] - size[0] > MEMORY else [])
+
+
+def frontier(scores: list[dict]) -> list[dict]:
+    """The scores, fastest first, each with why it is off the frontier (`off`), or None for the ones on it."""
+    held = [s for s in scores if s["verdict"] == "holds"]
+    out = []
+    for s in scores:
+        off = None if s in held else f"accuracy {s['verdict']}" if s["verdict"] != "refused" else "refused: " + "; ".join(s["reasons"])
+        for other in held if off is None else []:
+            if other is not s and (why := beats(other, s)):
+                off = f"beaten by {Path(other['run']).name}: {', '.join(why)}"
+                break
+        out.append({**s, "off": off})
+    return sorted(out, key=lambda s: -(s["speedup"] or {"ratio": 0})["ratio"])
+
+
+def render_frontier(rows: list[dict]) -> str:
+    lines = [f"  {'run':<24} {'as fast as the reference':<24} {'accuracy, points':<22} {'GiB':>5}"]
+    for s in rows:
+        line = f"{' ' if s['off'] else '*'} {Path(s['run']).name:<24} "
+        if q := s["accuracy"]:
+            size = s["memory_gib"][1]
+            points = f"{q['delta']:+.2f} [{q['ci95'][0]:+.2f}, {q['ci95'][1]:+.2f}]"
+            line += f"{length.text(s['speedup']):<24} {points:<22} {'?' if size is None else format(size, '.1f'):>5}  "
+        lines.append((line + (s["off"] or "")).rstrip())
+    return "\n".join([*lines, "* on the frontier: nothing here is as fast, as accurate and as small, and clearly better in one of them"])
+
+
 def render(s: dict) -> str:
     lines = [f"{s['run']}: {s['model']}, {s['split']} split"]
     for t in s.get("tasks", []):
@@ -260,10 +307,16 @@ def score_cmd(args) -> int:
     return 0
 
 
+def frontier_cmd(args) -> int:
+    print(render_frontier(frontier([score(Path(run), store_of(args)) for run in args.run])))
+    return 0
+
+
 def add_parser(sub) -> None:
     for name, fn, about in (("score", score_cmd, "a core run against the reference: one number, or why there is none"),
-                            ("anchor", anchor_cmd, "make core runs of `exact` the fixed reference of their spec and model")):
+                            ("anchor", anchor_cmd, "make core runs of `exact` the fixed reference of their spec and model"),
+                            ("frontier", frontier_cmd, "core runs by speed, accuracy and memory: the ones no other beats")):
         p = sub.add_parser(name, help=about)
-        p.add_argument("run", **({"nargs": "+"} if name == "anchor" else {}))
+        p.add_argument("run", **({} if name == "score" else {"nargs": "+"}))
         p.add_argument("--baselines", help="the store (default: $HIBANA_RESULTS/infer-bench/baselines)")
         p.set_defaults(fn=fn)

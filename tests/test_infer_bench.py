@@ -1092,6 +1092,18 @@ def test_a_reference_run_that_repeats_another_is_no_more_evidence():
     assert core.paired(twice) == core.paired(once) and core.paired(once)["p"] == pytest.approx(2 / 64)
 
 
+def test_the_frontier_keeps_what_no_run_beats_in_speed_accuracy_and_memory(tmp_path, no_key):
+    from evals.infer_bench import core
+    store, server = tmp_path / "store", lambda gib: {"engine": "e", "ledger_gib": {"weights": gib, "kv_pool": 50.0}}
+    make = lambda name, gib, **k: core_run(tmp_path / name, server=server(gib), n=400, **k)  # noqa: E731
+    core.set_anchor([make("ref", 16.0)], store)
+    runs = [make("fast_big", 32.0, seconds=1.0), make("fast", 20.0, seconds=1.2, wrong=[5]), make("slow_big", 32.0, seconds=1.2, wrong=[5]),
+            make("small", 12.0, seconds=2.5, wrong=[5]), make("wrong", 12.0, seconds=0.5, wrong=range(0, 400, 20)), tmp_path / "ref"]
+    off = {s["run"].rsplit("/", 1)[1]: s["off"] for s in core.frontier([core.score(r, store) for r in runs])}
+    assert [n for n in off if off[n] is None] == ["fast_big", "fast", "ref", "small"]
+    assert off["slow_big"].startswith("beaten by fast_big: faster") and off["wrong"] == "accuracy worse"
+
+
 def test_ways_to_raise_the_score_without_a_faster_engine_do_not(tmp_path, no_key):
     from evals.infer_bench import core
     store, ref = tmp_path / "store", core_run(tmp_path / "ref")
