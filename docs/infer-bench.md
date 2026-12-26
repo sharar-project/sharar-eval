@@ -95,12 +95,19 @@ Muse Glimmer on a GB10, against the NVFP4 release at `exact`:
 
 | | Run | As fast as the reference | Accuracy, points | GiB beside the KV pool |
 |---|---|---|---|---|
+| * | 3-bit, 36 of its 102 NVFP4 matrices in 3-bit too | x1.55 [1.50, 1.61] | -0.78 [-1.86, +0.30] | 33.9 |
+| | 3-bit, all 102 in 3-bit | x1.52 [1.46, 1.58] | -1.04 [-2.23, +0.15], unclear | 33.4 |
+| * | 3-bit, faster prefill: Hibana's `fast` | x1.49 [1.44, 1.54] | -0.26 [-1.34, +0.82] | 34.6 |
 | * | 3-bit, tuned, relaxed acceptance | x1.47 [1.43, 1.52] | +0.00 [-0.95, +0.95] | 34.6 |
 | * | NVFP4 with the same settings | x1.33 [1.28, 1.38] | +0.13 [-0.98, +1.24] | 23.5 |
 | * | NVFP4, `exact` | reference | reference | 19.8 |
 | | 3-bit, an earlier round, exact acceptance | x1.15 [1.12, 1.19] | -0.13 [-1.24, +0.98] | 35.1 |
 | | 3-bit, untuned loader | x0.67 [0.65, 0.69] | -0.52 [-1.60, +0.56] | 19.5 |
 | | BF16 | x0.35 [0.34, 0.36] | +0.00 [-1.02, +1.02] | 55.3 |
+
+Being on the frontier is not a reason to serve a run. Scored against `fast`, the first row gains x1.04 [1.01, 1.08] and reads -0.5
+points [-1.5, +0.5], and the damage check, which compares token by token, finds it further from the BF16 model on every greedy
+task (regret 0.068, 0.072 and 0.103 nats against 0.061, 0.062 and 0.073). A small gain with every sign pointing to a loss stays out.
 
 The counts in `evals/workloads/core_v1.json` come from three runs of Flash-Next on a GB10, `exact` twice and `fast`:
 
