@@ -89,10 +89,10 @@ Muse Glimmer on a GB10, against the NVFP4 release at `exact`:
 
 | | Run | As fast as the reference | Accuracy, points | GiB beside the KV pool |
 |---|---|---|---|---|
-| * | 3-bit, prefill copies, relaxed acceptance | x1.24 [1.20, 1.28] | -0.39 [-1.38, +0.60] | 34.8 |
-| * | 3-bit, prefill copies, exact acceptance | x1.15 [1.12, 1.19] | -0.13 [-1.24, +0.98] | 35.1 |
-| * | NVFP4 with the same settings | x1.13 [1.09, 1.17] | +0.13 [-0.92, +1.18] | 23.7 |
+| * | 3-bit, tuned, relaxed acceptance | x1.47 [1.43, 1.52] | +0.00 [-0.95, +0.95] | 34.6 |
+| * | NVFP4 with the same settings | x1.33 [1.28, 1.38] | +0.13 [-0.98, +1.24] | 23.5 |
 | * | NVFP4, `exact` | reference | reference | 19.8 |
+| | 3-bit, an earlier round, exact acceptance | x1.15 [1.12, 1.19] | -0.13 [-1.24, +0.98] | 35.1 |
 | | 3-bit, untuned loader | x0.67 [0.65, 0.69] | -0.52 [-1.60, +0.56] | 19.5 |
 | | BF16 | x0.35 [0.34, 0.36] | +0.00 [-1.02, +1.02] | 55.3 |
 
