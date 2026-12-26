@@ -81,6 +81,12 @@ sharar-eval infer-bench run --url URL --preset core --split hidden --engine hiba
 sharar-eval infer-bench score runs/ib/x
 ```
 
+Without someone to hold a key, freeze the engine, then draw one (`openssl rand -hex 24`), run the engine and `exact` on its hidden
+split, and score them: nothing can have been tuned on questions chosen afterwards. Use a key once. It takes two hours, so it is for
+a result to be claimed, not for each change. 3-bit Muse Glimmer, tuned over two rounds with the public split in view, read x1.47
+[1.43, 1.52] and +0.0 points there, and x1.48 [1.43, 1.54] and +0.0 points [-1.4, +1.4] on a fresh split, which shared a fifth of its
+split questions (and the agent turns) with the public one.
+
 One number says whether a change is faster; what to serve is a choice between speed, accuracy and memory. `infer-bench
 frontier RUN...` lists runs by all three and marks each that no other beats: more memory is fine where it buys speed or
 accuracy. One run beats another when it is no worse in any of them as measured, and beyond the noise faster or more accurate, or
