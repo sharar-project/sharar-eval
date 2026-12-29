@@ -10,14 +10,17 @@ after what just happened; what kind of message comes next (MOVES) is drawn from 
 and explanations instead of drifting into one habit. Its replies are not part of the recording. The session ends when a
 prompt reaches --tokens; nothing is compacted on the way.
 
-The agent runs in jail.py: it writes only to its session's directory, reads the system and that directory, and connects
-only to its recording proxy. Commits after the issue's are cut from the repository's history, so the fix is not there
-to be found. `prepare` (clone, virtual environment, the project's own dependencies) needs the network, the session not.
+The agent runs in a sandbox (sandbox.py: Landlock or bubblewrap): it writes only to its session's directory, reads the
+system and that directory, and connects only to its recording proxy. Nothing runs where the sandbox fails its own test.
+Commits after the issue's are cut from the repository's history, so the fix is not there to be found.
+`prepare` (clone, virtual environment, the project's own dependencies) needs the network, the session does not.
 
 The set (`SET/sessions.jsonl`, `manifest.json`) holds each conversation once with a row a turn: the messages it had, the
 tokens of the reply, and how much of the reply copies its context (copying.py), the level a run reports it under. The
 history keeps the model's thinking, as the agent sent it back. The home directory, user and host names of the
-machine are replaced. The raw recordings stay in SET/rec; a session that is there is not recorded again.
+machine are replaced. The raw recordings stay in SET/rec; a session that is there is not recorded again, and one that
+ended early (a timeout, a failed agent) stays out of the set. projects.json lists one task a repository, in the order
+they are used: the first 64 make the full set, those after it replace the ones that ended early.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -39,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from evals import agent_traffic
-from evals.infer_bench import anthropic, copying, jail
+from evals.infer_bench import anthropic, copying, sandbox
 
 PROJECTS = Path(__file__).with_name("projects.json")
 TOOLS = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
@@ -47,8 +51,10 @@ TOOLS = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
 PACKAGES = ("pytest<8", "setuptools<66", "wheel", "setuptools_scm<8", "hatchling", "hatch-vcs", "hatch-fancy-pypi-readme", "flit_core",
             "poetry-core", "poetry", "pytz", "tzdata", "freezegun", "hypothesis", "PyYAML", "pytest-mock", "parameterized", "attrs", "coverage", "zope.interface",
             "pympler", "cloudpickle", "pexpect")
+MESSAGE_TOKENS = 1000  # of one message of the user
 MESSAGE_S = 5400  # the longest the agent may work on one message
 PORT = 31500
+COMPLETE = "reached the length"
 
 MOVES = {  # what the user does next: (weight, instruction)
     "extend": (6, "Ask for the next piece of work that builds on what was just done: a related feature, a case it misses, a "
@@ -96,7 +102,8 @@ def spawn(cmd: list[str], cwd: Path, env: dict, timeout: float) -> tuple[int | N
 
 
 class Project:
-    def __init__(self, spec: dict, work: Path, python: Path, claude: Path):
+    def __init__(self, spec: dict, work: Path, python: Path, claude: Path, box):
+        self.box = box
         self.spec, self.name, self.dir = spec, spec["repo"].split("/")[1], work / spec["repo"].split("/")[1]
         self.repo, self.python, self.claude = self.dir / "repo", python, claude
 
@@ -107,10 +114,8 @@ class Project:
                 "PATH": f"{d}/venv/bin:/usr/local/bin:/usr/bin:/bin", "VIRTUAL_ENV": f"{d}/venv", "GIT_CONFIG_NOSYSTEM": "1", **who, **more}
 
     def run(self, *cmd: str, port: int | None = None, setup: bool = False, timeout: float = 600, **env: str) -> tuple[int | None, str]:
-        """In the jail. Only the setup, before any agent ran here, resolves names and reaches the network (HTTPS)."""
-        ro = [self.python.parents[1], self.claude, *(["/run/systemd/resolve"] if setup else [])]
-        ports = [443] if setup else [port] if port else []
-        return spawn([*jail.command([self.dir], ro, ports), *cmd], self.repo, self.env(**env), timeout)
+        """In the sandbox. Only the setup, before any agent ran here, has the network."""
+        return spawn([*self.box.command(self.dir, [self.claude], self.python, port, setup), *cmd], self.repo, self.env(**env), timeout)
 
     def prepare(self) -> None:
         """The repository at the issue's commit without what came after, and an environment its tests run in."""
@@ -131,8 +136,11 @@ class Project:
         git("reflog", "expire", "--expire=now", "--all")
         git("gc", "-q", "--prune=now")
         pip = lambda *a: self.run("python", "-m", "pip", "install", "-q", "--retries", "10", "--timeout", "60", *a, setup=True, timeout=1800)  # noqa: E731
-        for step in (lambda: self.run(str(self.python), "-m", "venv", str(self.dir / "venv"), setup=True), lambda: pip(*PACKAGES),
-                     lambda: pip("--no-build-isolation", "-e", ".")):
+        installs = self.spec.get("install")  # the dataset's own commands, where it has them
+        steps = ([("pytest", "setuptools<81", "wheel"), *map(shlex.split, installs)] if installs
+                 else [PACKAGES, ("--no-build-isolation", "-e", ".")])
+        for step in (lambda: self.run(str(self.python), "-m", "venv", str(self.dir / "venv"), setup=True),
+                     *(lambda args=args: pip(*args) for args in steps)):
             code, out = step()
             if code != 0:
                 raise RuntimeError(f"{self.spec['repo']}: {out[-600:]}")
@@ -141,8 +149,10 @@ class Project:
         (self.dir / "ready").write_text((out.strip().splitlines() or ["no output"])[-1] + "\n")
 
 
-def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random) -> tuple[str, str]:
-    """(move, text): the user's next message after `seen`, its messages so far and what each brought."""
+def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random,
+                 effort: str = "off", room: int = 0) -> tuple[str, str]:
+    """(move, text): the user's next message after `seen`, its messages so far and what each brought. `effort` "off" turns
+    thinking off; another level is sent as reasoning_effort, with `room` tokens for it on top of the message's."""
     system = USER.format(repo=project.spec["repo"], issue=project.spec["issue"])
     if seen:
         move = rng.choices(list(MOVES), [w for w, _ in MOVES.values()])[0]
@@ -155,18 +165,26 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
         msgs += [{"role": "user", "content": ask}, {"role": "assistant", "content": said}]
         ask = came
     msgs.append({"role": "user", "content": f"{ask}\n\n[{order}]"})
-    body = {"model": model, "messages": msgs, "max_tokens": 1000, "temperature": 1.0, "top_p": 0.95, "seed": rng.getrandbits(31),
-            "chat_template_kwargs": {"enable_thinking": False}}
-    req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=3600) as r:
-        text = json.loads(r.read())["choices"][0]["message"]["content"] or ""
-    return move, text.split("</think>")[-1].strip()
+    body = {"model": model, "messages": msgs, "max_tokens": MESSAGE_TOKENS, "temperature": 1.0, "top_p": 0.95}
+    if effort == "off":
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    else:
+        body.update(reasoning_effort=effort, max_tokens=MESSAGE_TOKENS + room)
+    for _ in range(3):  # a reply cut at the cap, in its thinking or its text, is no message: draw another
+        body["seed"] = rng.getrandbits(31)
+        req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3600) as r:
+            choice = json.loads(r.read())["choices"][0]
+        text = (choice["message"].get("content") or "").split("</think>")[-1].strip()
+        if text and choice.get("finish_reason") != "length":
+            return move, text
+    return move, ""
 
 
-def record(project: Project, args, port: int, model: str, user_model: str) -> dict:
+def record(project: Project, args, port: int, about: dict) -> dict:
     """One session into SET/rec/<name>; what ended it, and a line for each of the user's messages."""
     rec = Path(args.out) / "rec" / project.name
-    done = rec / "session.json"
+    done, model, user_model = rec / "session.json", about["model"], about["user_model"]
     if done.exists():
         return json.loads(done.read_text())
     if rec.exists():
@@ -180,7 +198,7 @@ def record(project: Project, args, port: int, model: str, user_model: str) -> di
     rng, seen, log, t0, end = random.Random(f"{args.seed}:{project.spec['instance_id']}"), [], [], time.time(), None
     try:
         while end is None:
-            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng)
+            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens)
             if not said:
                 end = "the user wrote nothing"
                 break
@@ -197,7 +215,7 @@ def record(project: Project, args, port: int, model: str, user_model: str) -> di
             closing = str(result.get("result") or "")
             seen.append((said, f"{closing[:6000]}\n\nChanged so far:\n{changed.strip() or 'nothing'}"))
             if size >= args.tokens:
-                end = "reached the length"
+                end = COMPLETE
             elif code is None:
                 end = f"one message took over {MESSAGE_S} s"
             elif result.get("is_error"):
@@ -207,7 +225,7 @@ def record(project: Project, args, port: int, model: str, user_model: str) -> di
     finally:
         proxy.shutdown()
         proxy.server_close()
-    out = {"end": end, "seconds": round(time.time() - t0), "messages": log}
+    out = {"end": end, "seconds": round(time.time() - t0), "about": about, "messages": log}
     done.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
     return out
 
@@ -302,20 +320,36 @@ def load(path: Path) -> list[dict]:
         return [json.loads(line) for line in f]
 
 
+def shard(text: str | None) -> tuple[int, None, int]:
+    """`I/N`, I from 0: every Nth task from the Ith on."""
+    if not text:
+        return 0, None, 1
+    try:
+        i, n = map(int, text.split("/"))
+        assert 0 <= i < n
+        return i, None, n
+    except (ValueError, AssertionError):
+        raise SystemExit(f"infer-bench: --shard {text!r} is not I/N with I from 0 to N-1") from None
+
+
 def cmd(args) -> int:
     out, work = Path(args.out).resolve(), Path(args.work).resolve()
-    if jail.abi() < 6:
-        raise SystemExit("infer-bench: gathering runs an agent's commands and needs Landlock with network rules (Linux 6.12)")
+    known = json.loads(PROJECTS.read_text())["projects"]
+    if args.projects:
+        known = [p for p in known if p["repo"].split("/")[1] in args.projects.split(",")]
+    if args.write:
+        return finish(out, known, args.sessions)
+    if not args.python or not (args.url or args.prepare):
+        raise SystemExit("infer-bench: gathering needs --python, and --url unless it only prepares")
     claude = shutil.which(args.claude)
     if not claude:
         raise SystemExit("infer-bench: Claude Code is not installed")
     claude = Path(claude).resolve()
-    known = json.loads(PROJECTS.read_text())["projects"]
-    if args.projects:
-        known = [p for p in known if p["repo"].split("/")[1] in args.projects.split(",")]
     if len(known) < args.sessions:
         raise SystemExit(f"infer-bench: {args.sessions} sessions need as many projects, and there are {len(known)}")
-    projects = [Project(p, work, Path(args.python).resolve(), claude) for p in known[:args.sessions]]
+    python = Path(args.python).resolve()
+    box = sandbox.choose(args.sandbox, python)
+    projects = [Project(p, work, python, claude, box) for p in known[:args.sessions][slice(*shard(args.shard))]]
     work.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(Project.prepare, projects))
@@ -325,12 +359,32 @@ def cmd(args) -> int:
         return 0
     (out / "rec").mkdir(parents=True, exist_ok=True)
     model = model_of(args.url)
-    user_model = model_of(args.user_url) if args.user_url else model
+    about = {"model": model, "user_model": model_of(args.user_url) if args.user_url else model, "user_effort": args.user_effort,
+             "agent": subprocess.run([str(claude), "--version"], capture_output=True, text=True).stdout.strip(), "tools": TOOLS,
+             "seed": args.seed, "target_tokens": args.tokens, "engine_version": args.engine_version}
     with ThreadPoolExecutor(args.parallel) as pool:
-        ends = list(pool.map(lambda x: record(x[1], args, PORT + x[0], model, user_model), enumerate(projects)))
-    version = subprocess.run([str(claude), "--version"], capture_output=True, text=True).stdout.strip()
-    m = write_set(out, [(p.spec, e) for p, e in zip(projects, ends)], model=model, user_model=user_model, agent=version, tools=TOOLS,
-                  seed=args.seed, target_tokens=args.tokens, engine_version=args.engine_version)
+        ends = list(pool.map(lambda x: record(x[1], args, PORT + x[0], about), enumerate(projects)))
+    for p, e in zip(projects, ends):
+        print(f"{p.name}: {e['end']}", flush=True)
+    return 0 if args.shard else finish(out, known, args.sessions)
+
+
+def finish(out: Path, known: list[dict], n: int) -> int:
+    """Write the set from the first n complete recordings, in the order of projects.json."""
+    found, left = [], []
+    for spec in known:
+        done = out / "rec" / spec["repo"].split("/")[1] / "session.json"
+        if done.exists():
+            (found if (e := json.loads(done.read_text()))["end"] == COMPLETE else left).append((spec, e))
+    if left:
+        print("left out: " + "; ".join(f"{s['repo']} ({e['end']})" for s, e in left))
+    if not found:
+        raise SystemExit(f"infer-bench: {out}/rec holds no complete session")
+    found = found[:n]
+    abouts = [e.get("about") or {} for _, e in found]
+    if any(a != abouts[0] for a in abouts):
+        raise SystemExit("infer-bench: the sessions were not all recorded the same way (their session.json differ in `about`)")
+    m = write_set(out, found, **abouts[0])
     print(json.dumps({k: m[k] for k in ("turns", "output_tokens", "levels")}))
     for s in m["sessions"]:
         print(f"{s['repo']:<28} {s['turns']:>4} turns {s['user_messages']:>3} messages {s['end_tokens']:>7} tokens  {s['end']}")
@@ -339,7 +393,7 @@ def cmd(args) -> int:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("gather", help="make a set of long coding sessions with a model, for --corpus traces:SET")
-    p.add_argument("--url", required=True, help="the server the agent works with (Anthropic Messages)")
+    p.add_argument("--url", help="the server the agent works with (Anthropic Messages)")
     p.add_argument("--out", required=True, help="the set's directory")
     p.add_argument("--sessions", type=int, default=8)
     p.add_argument("--parallel", type=int, default=4, help="sessions at a time (default %(default)s)")
@@ -348,8 +402,14 @@ def add_parser(sub) -> None:
     p.add_argument("--limit", type=int, default=262_144, help="the server's context length (default %(default)s)")
     p.add_argument("--hours", type=float, default=6, help="a session gets no new message after this (default %(default)s)")
     p.add_argument("--user-url", help="another server to play the user (OpenAI chat completions)")
+    p.add_argument("--user-effort", default="off", help="the user's thinking: off (default), or a reasoning_effort for a model that cannot "
+                   "turn it off")
+    p.add_argument("--user-thinking-tokens", type=int, default=8000, help="room for that thinking, on top of a message's (default %(default)s)")
+    p.add_argument("--shard", metavar="I/N", help="record only every Nth task from the Ith (from 0): several machines, one --out; then --write")
+    p.add_argument("--write", action="store_true", help="only write the set, from the first --sessions complete recordings in --out")
     p.add_argument("--work", default="/var/tmp/infer-bench-gather", help="repositories and environments; prompts show this path")
-    p.add_argument("--python", required=True, help="the interpreter for the repositories, 3.10 for projects.json's")
+    p.add_argument("--python", help="the interpreter for the repositories, 3.10 for projects.json's")
+    p.add_argument("--sandbox", choices=("auto", *sandbox.KINDS), default="auto", help="auto: Landlock, or bubblewrap on a kernel without it")
     p.add_argument("--claude", default="claude", help="Claude Code's command")
     p.add_argument("--engine-version", help="what serves the model, for the manifest")
     p.add_argument("--seed", type=int, default=0, help="another order of the user's moves")

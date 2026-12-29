@@ -189,9 +189,17 @@ mean hard either: a learned drafter names 53% of the new tokens of sampled think
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,
 or `--user-url`'s, plays the user. It sees the agent's closing messages and the changed files, and writes each next message
 from them: an extension, a correction, something new to write, a question, a change of mind, in seeded proportions. One
-piece of work goes on until a prompt reaches 245K tokens, without compaction. The agent runs under Landlock
-(`jail.py`): it writes to its own directory only and reaches only the recording proxy. The set is pinned by its
+piece of work goes on until a prompt reaches 245K tokens, without compaction. The set is pinned by its
 manifest, labelled by level and replayed with `--corpus traces:SET --dispatch agents:N/T`.
+
+The agent runs in a sandbox (`sandbox.py`): Landlock, or bubblewrap on a kernel without Landlock's network rules (before
+Linux 6.12). It writes to its own directory only and reaches only the recording proxy. `gather` tries the sandbox with files, a
+process and ports outside it first and refuses to start when anything gets through; `python evals/infer_bench/sandbox.py
+--test` asks the same question alone.
+
+A model that cannot turn its thinking off plays the user with `--user-effort low`; `--user-thinking-tokens` is the room for
+that thinking, apart from the message's. On several machines, give each `--shard I/N` and one shared `--out`, then run once with
+`--write`: the set takes the first `--sessions` recordings that reached the length, in the order of `projects.json`.
 
 **One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
 first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each

@@ -1,7 +1,9 @@
 import json
+import sys
 import threading
 import time
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -1403,17 +1405,71 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_
         gather.load(out)
 
 
-def test_the_jail_keeps_a_command_to_its_directory_and_ports(server, tmp_path):
+class NoSandbox:
+    def command(self, rw, ro, python, port=None, setup=False):
+        return []
+
+
+def test_an_agent_runs_only_in_a_sandbox_that_holds():
+    from evals.infer_bench import jail, sandbox
+    python = Path(sys.executable).resolve()
+    bad = " ".join(sandbox.self_test(NoSandbox(), python))
+    for hole in ("reads a file outside", "writes outside", "another port", "given none", "kills a process outside"):
+        assert hole in bad
+    if jail.abi() < 6:
+        pytest.skip("this kernel has no Landlock with network rules")
+    assert sandbox.self_test(sandbox.Landlock(), python) == []
+
+
+def test_the_relay_carries_one_port_into_bubblewrap(server):
+    import socket
     import subprocess
 
-    from evals.infer_bench import jail
-    if jail.abi() < 6:
-        pytest.skip("this kernel cannot enforce it")
-    inside, outside, port = tmp_path / "in", tmp_path / "out", server.rsplit(":", 1)[1]
-    inside.mkdir()
-    outside.write_text("kept")
-    sh = lambda script, *ports: subprocess.run([*jail.command([inside], [], ports), "/bin/bash", "-c", script],  # noqa: E731
-                                               capture_output=True).returncode
-    assert sh(f"echo x > {inside}/a && cat {inside}/a") == 0
-    assert sh(f"cat {outside}") != 0 and sh(f"echo x > {outside}") != 0 and outside.read_text() == "kept"
-    assert sh(f"exec 3<>/dev/tcp/127.0.0.1/{port}", port) == 0 and sh(f"exec 3<>/dev/tcp/127.0.0.1/{port}") != 0
+    from evals.infer_bench import sandbox
+    box, python, port = sandbox.Bubblewrap(), Path(sys.executable).resolve(), int(server.rsplit(":", 1)[1])
+    cmd = box.command(Path("/var/tmp"), [], python, port)
+    assert "--share-net" not in cmd and "--share-net" in box.command(Path("/var/tmp"), [], python, setup=True)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        inner = s.getsockname()[1]
+    get = f"import sys, urllib.request; print(urllib.request.urlopen('http://127.0.0.1:{inner}/v1/models').status); sys.exit(3)"
+    r = subprocess.run([str(python), sandbox.__file__, "--relay", str(inner), box.link(port), "--", str(python), "-c", get], capture_output=True, text=True)
+    assert (r.stdout.strip(), r.returncode) == ("200", 3), r.stderr
+
+
+def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkeypatch):
+    from evals.infer_bench import gather
+    wrote = {}
+    monkeypatch.setattr(gather, "write_set", lambda out, found, **about: wrote.update(repos=[s["repo"] for s, _ in found], **about)
+                        or {"turns": 0, "output_tokens": 0, "levels": {}, "sessions": []})
+    known = [{"repo": f"o/{n}"} for n in "abcd"]
+
+    def ended(name, end, model="m"):
+        d = tmp_path / "rec" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}}))
+    for name, end in (("d", gather.COMPLETE), ("c", gather.COMPLETE), ("a", "one message took over 5400 s"), ("b", gather.COMPLETE)):
+        ended(name, end)
+    assert gather.finish(tmp_path, known, 2) == 0 and wrote == {"repos": ["o/b", "o/c"], "model": "m"}
+    ended("c", gather.COMPLETE, "another")
+    with pytest.raises(SystemExit, match="not all recorded the same way"):
+        gather.finish(tmp_path, known, 2)
+    assert [known[slice(*gather.shard(f"{i}/2"))] for i in (0, 1)] == [known[::2], known[1::2]]
+
+
+def test_the_user_is_asked_again_when_its_thinking_took_the_room(tmp_path, monkeypatch):
+    import io
+    import random
+
+    from evals.infer_bench import gather
+    replies, bodies = [("", "length"), ("Add a flag", "length"), ("Add a flag for it.", "stop")], []
+
+    def urlopen(req, timeout):
+        bodies.append(json.loads(req.data))
+        text, why = replies[len(bodies) - 1]
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": text}, "finish_reason": why}]}).encode())
+    monkeypatch.setattr(gather.urllib.request, "urlopen", urlopen)
+    project = gather.Project({"repo": "o/a", "issue": "it breaks"}, tmp_path, Path("/x/bin/python"), Path("/claude"), None)
+    assert gather.next_message("http://x", "m", project, [], random.Random(0), "low", 8000)[1] == "Add a flag for it."
+    assert len({b["seed"] for b in bodies}) == 3 and bodies[0]["reasoning_effort"] == "low" and "chat_template_kwargs" not in bodies[0]
+    assert bodies[0]["max_tokens"] == 9000
