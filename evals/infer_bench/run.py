@@ -105,8 +105,9 @@ def cells(spec: specs.Spec) -> list[tuple[str, str, str]]:
 
 
 def cell_name(corpus: str, context: str, dispatch: str) -> str:
-    if corpus.startswith("recorded:"):
-        corpus = "recorded-" + Path(corpus.split(":", 1)[1]).name
+    if corpus.startswith(("recorded:", "traces:")):
+        kind, path = corpus.split(":", 1)
+        corpus = f"{kind}-{Path(path).name}"
     return f"{corpus}-{context}-{dispatch.replace(':', '').replace('/', 'x')}"
 
 
@@ -503,6 +504,7 @@ def list_(args) -> int:
     print(f"  {'ruler-basic':<10} RULER v2's two basic needle tasks, also at {', '.join(corpora.BASIC_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
     print(f"  {'claude-code':<10} 64 long Claude Code sessions (Open-SWE-Traces), for agents:N/T")
+    print(f"  {'traces:SET':<10} sessions `infer-bench gather` made with a model, for agents:N/T")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")
@@ -615,10 +617,11 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
-    from evals.infer_bench import core, damage, gate, hidden, perf
+    from evals.infer_bench import core, damage, gate, gather, hidden, perf
     core.add_parser(sub)
     damage.add_parser(sub)
     perf.add_parser(sub)
+    gather.add_parser(sub)
     gate.add_parser(sub)
     hidden.add_parser(sub)
     args = ap.parse_args(argv)

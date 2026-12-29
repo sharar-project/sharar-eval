@@ -1343,3 +1343,72 @@ def test_ruler_basic_is_one_mix_of_tasks_at_every_length():
         pytest.skip("RULER v2's sets are not on this machine")
     assert all([r["id"] for r in v] == [r["id"] for r in rows["1k"]] for v in rows.values())
     assert {r["grade"]["group"] for r in rows["1k"]} == set(corpora.BASIC_TASKS)
+
+
+def test_copy_levels_follow_what_a_lookup_could_have_copied():
+    from evals.infer_bench import copying
+    old = list(range(100, 160))
+    lookup = copying.Lookup()
+    lookup.add(old)
+    seen = {n: dict(d) for n, d in lookup.seen.items()}
+    again, new = lookup.add(old[10:40], keep=False), lookup.add(list(range(500, 530)), keep=False)
+    assert (lookup.ids, lookup.seen) == (old, seen)  # a live reply leaves no trace in the conversation
+    assert again == [False] * 3 + [True] * 27 and not any(new)  # three tokens are the shortest key
+    assert copying.rounds(new) == 30 and copying.rounds(again) == 3 + 4  # 27 right ones at 8 a round
+    assert [copying.level(x) for x in (0.0, 0.29, 0.3, 0.5, 1.0)] == ["low", "low", "mixed", "high", "high"]
+
+
+def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_path, monkeypatch):
+    import gzip
+
+    from evals.infer_bench import gather, perf
+    monkeypatch.setattr(gather, "PROJECTS", tmp_path / "projects.json")
+    (tmp_path / "projects.json").write_text('{"source": "test", "projects": []}')
+    out, home = tmp_path / "set", str(gather.Path.home())
+    rec = out / "rec" / "click"
+    rec.mkdir(parents=True)
+    tools = [{"name": "Bash", "description": "run", "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}}}]
+    code = "\n".join(f"def part_{i}(x): return x * {i} + {i * 7}" for i in range(30))
+    messages, index = [{"role": "user", "content": f"Look at {home}/repo"}], []
+    said = ["Where is it? " + " ".join(f"word{i * 37}" for i in range(40)), code, "Now something else entirely: " + " ".join(f"other{i * 53}" for i in range(40))]
+    for i, text in enumerate(said):
+        body = {"model": "m", "system": [{"type": "text", "text": f"x-anthropic-billing-header: {i}"}, {"type": "text", "text": "You code."}],
+                "messages": messages, "tools": tools}
+        blocks = [{"type": "thinking", "thinking": f"thought {i}", "signature": "s"}, {"type": "text", "text": text},
+                  {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": "ls"}}]
+        reply = {"type": "message", "content": blocks, "stop_reason": "tool_use", "usage": {"input_tokens": 100 * (i + 1), "output_tokens": 50}}
+        (rec / f"{i:06d}.req.json.gz").write_bytes(gzip.compress(json.dumps(body).encode()))
+        (rec / f"{i:06d}.resp.gz").write_bytes(gzip.compress(json.dumps(reply).encode()))
+        index.append({"seq": i, "t0": i, "t_end": i + 0.5, "path": "/v1/messages?beta=true", "status": 200})
+        messages = [*messages, {"role": "assistant", "content": blocks},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": code}]}]
+    (rec / "index.jsonl").write_text("".join(json.dumps(r) + "\n" for r in index))
+    spec = {"repo": "pallets/click", "license": "BSD-3-Clause", "instance_id": "click-1"}
+    m = gather.write_set(out, [(spec, {"end": "reached the length", "seconds": 1, "messages": [{}]})], model="m")
+    [s] = gather.load(out)
+    assert home not in (out / "sessions.jsonl").read_text() and s["messages"][0]["content"] == "You code."
+    assert [r["level"] for r in s["rows"]] == ["low", "high", "low"] and m["sessions"][0]["rewritten_turns"] == 0
+    assert s["messages"][2]["reasoning_content"] == "thought 0" and s["messages"][2]["tool_calls"][0]["function"]["name"] == "Bash"
+    assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2", "--engine", "hibana", "--out", str(tmp_path / "run")]) == 0
+    [cell] = [json.loads(p.read_text()) for p in (tmp_path / "run" / "cells").glob("*/cell.json")]
+    assert sum(x["turns"] for x in cell["levels"].values()) == 2 and cell["levels"]["low"]["accept_length"] == pytest.approx(4.0)
+    assert "copying" in perf.render(perf.perf([tmp_path / "run"]))
+    (out / "sessions.jsonl").write_text("{}\n")
+    with pytest.raises(SystemExit, match="not what its manifest names"):
+        gather.load(out)
+
+
+def test_the_jail_keeps_a_command_to_its_directory_and_ports(server, tmp_path):
+    import subprocess
+
+    from evals.infer_bench import jail
+    if jail.abi() < 6:
+        pytest.skip("this kernel cannot enforce it")
+    inside, outside, port = tmp_path / "in", tmp_path / "out", server.rsplit(":", 1)[1]
+    inside.mkdir()
+    outside.write_text("kept")
+    sh = lambda script, *ports: subprocess.run([*jail.command([inside], [], ports), "/bin/bash", "-c", script],  # noqa: E731
+                                               capture_output=True).returncode
+    assert sh(f"echo x > {inside}/a && cat {inside}/a") == 0
+    assert sh(f"cat {outside}") != 0 and sh(f"echo x > {outside}") != 0 and outside.read_text() == "kept"
+    assert sh(f"exec 3<>/dev/tcp/127.0.0.1/{port}", port) == 0 and sh(f"exec 3<>/dev/tcp/127.0.0.1/{port}") != 0

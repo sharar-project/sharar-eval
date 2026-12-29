@@ -6,7 +6,10 @@
 
 Speed table: one line per text and context, one request at a time: decode tok/s, seconds to the first token, accepted
 length and the decoded tokens it was read over (under a few thousand it moves by itself); an agent's turns count as a
-text. The best and the worst line are named, because a headline is usually the best one.
+text. The best and the worst line are named, because a headline is usually the best one. The agent's turns are also split
+by how much of the recorded reply an n-gram lookup would have copied (copying.py), beside the accepted length such a
+lookup reaches on the same replies: a drafter that only copies gains on `high copying` alone, and one no better than the
+`n-gram` column adds nothing to it.
 
 Frontier: a point per number of agents (agents.py), throughput against the interactivity the slowest tenth of turns
 gets. `*` marks the points no other point beats on both. Several runs of one spec are several settings of one engine:
@@ -47,7 +50,10 @@ def table(cells: dict[str, dict]) -> dict:
     rows = [{"text": text(s), "cell": name, "tok_s": s.get("decode_tps"), "ttft_s": s.get("ttft_p50_s"),
              "accept_length": (s.get("spec") or {}).get("accept_length"), "tokens": s.get("output_tokens"),
              "invalid": s.get("invalid")} for name, s in cells.items() if s["dispatch"] == "closed:1" or s.get("agents") == 1]
-    ok = [r for r in rows if r["tok_s"] and not r["invalid"]]
+    rows += [{"text": f"  {level} copying", "cell": name, "tok_s": x["decode_tps"], "ttft_s": None, "accept_length": x["accept_length"],
+              "ngram": x["ngram_accept_length"], "tokens": x["tokens"], "invalid": s.get("invalid"), "part": True}
+             for name, s in cells.items() for level, x in (s.get("levels") or {}).items() if x["turns"]]
+    ok = [r for r in rows if r["tok_s"] and not r["invalid"] and not r.get("part")]
     best, worst = (f(ok, key=lambda r: r["tok_s"]) if ok else None for f in (max, min))
     return {"rows": rows, "best": best, "worst": worst}
 
@@ -143,10 +149,10 @@ def render(r: dict) -> str:
     for x in r["runs"]:
         t = x["speed"]
         lines += [f"{x['run']}: {x['engine']} {x['engine_version'] or ''} {x['model']} {x['spec_hash']}", "",
-                  f"{'one request at a time':<24} {'tok/s':>8} {'first token s':>14} {'accepted':>9} {'over tokens':>12}"]
+                  f"{'one request at a time':<24} {'tok/s':>8} {'first token s':>14} {'accepted':>9} {'n-gram':>7} {'over tokens':>12}"]
         for row in t["rows"]:
             note = "INVALID: " + "; ".join(row["invalid"]) if row["invalid"] else "best" if row is t["best"] else "worst" if row is t["worst"] else ""
-            lines.append(f"{row['text']:<24} {fmt(row['tok_s']):>8} {fmt(row['ttft_s'], 2):>14} {fmt(row['accept_length'], 2):>9} {row['tokens'] or 0:>12}  {note}".rstrip())
+            lines.append(f"{row['text']:<24} {fmt(row['tok_s']):>8} {fmt(row['ttft_s'], 2):>14} {fmt(row['accept_length'], 2):>9} {fmt(row.get('ngram'), 2):>7} {row['tokens'] or 0:>12}  {note}".rstrip())
         if t["best"]:
             lines.append(f"best to worst: {t['best']['tok_s'] / t['worst']['tok_s']:.1f}x")
         lines += ["", f"  {'agents':>6} {'tok/s':>8} {'interactivity':>14} {'first token s':>14} {'turn p90 s':>11} {'accepted':>9} {'cached':>7} {'reply':>6} {'GiB':>6}"]

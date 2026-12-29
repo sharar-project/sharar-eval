@@ -1,0 +1,69 @@
+{
+ "source": "nebius/SWE-rebench-V2 at d7608f0 (CC-BY-4.0): the issue and the commit before its fix",
+ "projects": [
+  {
+   "repo": "pallets/click",
+   "license": "BSD-3-Clause",
+   "instance_id": "pallets__click-2219",
+   "commit": "19be092b6db4e4300e31906498e354ec0adf870c",
+   "created": "2022-03-19",
+   "issue": "`ParamType` missing `name` errors on `to_info_dict`\nWhen calling `to_info_dict` on a `ParamType` instance which doesn't have a `name` attribute, an exception is raised. While this is a bug in the downstream code, only `to_info_dict` is affected, so the bug often goes unnoticed.\n\n```py3\nclass TestType(click.ParamType):\n    pass\n\nTestType().to_info_dict()\n```\n\n```\n>       return {\"param_type\": param_type, \"name\": self.name}\nE       AttributeError: 'TestType' object has no attribute 'name'\n\nsrc/click/types.py:66: AttributeError\n```\n\nIt would be nice to have some sort of reasonable fallback. I've put coded such possibility at https://github.com/pallets/click/compare/main...phy1729:fix-ParamType-no-name . I also fixed where the docs neglected to specify `name` in an example.\n\nEnvironment:\n\n- Python version: Python 3.9.9\n- Click version: 8.0.3\n"
+  },
+  {
+   "repo": "python-attrs/attrs",
+   "license": "MIT",
+   "instance_id": "python-attrs__attrs-888",
+   "commit": "17067930128e78a9c3c7c5280b5417b7bce82657",
+   "created": "2021-12-15",
+   "issue": "`asdict` fails for attributes of type Mapping with keys of type `Tuple`\n```\n@attr.s\nclass A:\n    a = attr.ib()\n        \ninstance = A({(1, ): 1})\nattr.asdict(instance)\n```\nproduces: \n`TypeError: unhashable type: 'list'` \n\nwhen the `retain_collection_types` flag is set to false (the default).  This can take a while to figure out, since the error is not the most descriptive (and the classes are not toy examples like this one).\nI just thought it would be worth mentioning. In any case, thanks for this awesome library."
+  },
+  {
+   "repo": "Python-Markdown/markdown",
+   "license": "BSD-3-Clause",
+   "instance_id": "python-markdown__markdown-1294",
+   "commit": "acdbdc19959f5c02c13f741413d76e23366b4aa5",
+   "created": "2022-09-11",
+   "issue": "Allow TOC element to be fully customizable\n```\n[TOC]\n# Header 1\n```\n\nwill currently generate the following HTML:\n\n```\n<div class=\"toc\">\n  <ul>\n    <li><a href=\"#header-1\">Header 1</a></li>\n  </ul>\n</div>\n<h1 id=\"header-1\">Header 1</h1>\n```\n\nThe `div` element cannot be changed and so it is for the title `span` element and its `toctitle` class.\n\nI suggest that other config parameters (`toc_tag`, `title_class`, `title_tag`) that defaults to their current defaults are introduced.\n\nThis would be very useful for producing semantic HTML, using specific HMTL elements.\n\nFor example to use the [details disclosure element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/details) as toc, the extension could be called like so:\n\n```\nmd = markdown.Markdown(extensions=[TocExtension(\n    title='Summary',\n    title_class=\"\",\n    title_tag=\"summary\",\n    toc_class=\"\",\n    toc_tag=\"details\"\n)]]\n```\n\n```\n<details>\n<summary>Summary</summary>\n<ul>\n<li><a href=\"#header\">Header</a></li>\n</ul>\n</details>\n<h1 id=\"header\">Header</h1>\n```\n\nThis will render an initially closed details element with a summary:\n\n--- \n\n<details>\n<summary>Summary</summary>\n<ul>\n<li><a href=\"#header\">Header</a></li>\n</ul>\n</details>\n<h1 id=\"header\">Header</h1>"
+  },
+  {
+   "repo": "PyCQA/pyflakes",
+   "license": "MIT",
+   "instance_id": "pycqa__pyflakes-609",
+   "commit": "43541ee1dd394ec4691625e7295f701b3b073dca",
+   "created": "2021-01-14",
+   "issue": "Nested TypedDict not supported\nFlake8 returns strange `undefined name` errors when using nested [alternative syntax style](https://www.python.org/dev/peps/pep-0589/#alternative-syntax) `TypedDict` declarations.\n\nExample:\n\n```py\nfrom typing import TypedDict\n\n\nclass Example(TypedDict):\n    nested: TypedDict(\"Nested\", {\"foo/bar\": str})\n```\n\nPyflakes returns the following:\n```sh\nfoo.py:5:23 undefined name 'Nested'\nfoo.py:5:34 undefined name 'foo'\nfoo.py:5:34 undefined name 'bar'\n```\n\nVersion information:\n```sh\n$ pyflakes --version\n2.2.0 Python 3.8.0 on Darwin\n```\n\n\nA workaround is to simply not nest the declarations:\n\n```py\nfrom typing import TypedDict\n\n\nNested = TypedDict(\"Nested\", {\"foo/bar\": str})\n\n\nclass Example(TypedDict):\n    nested: Nested\n```"
+  },
+  {
+   "repo": "kayak/pypika",
+   "license": "Apache-2.0",
+   "instance_id": "kayak__pypika-183",
+   "commit": "3049c464924d77a381d7fc896ad296c9f84cfaa0",
+   "created": "2018-11-13",
+   "issue": "Interval query trims right zeros for integer values\n--------------------------------------------------\n[System environment]\n\nOS     : CentOS 7.5 and Ubuntu 16.04 LTS\nPyPika : 0.15.1\n\n--------------------------------------------------\n[Overview]\n\nWhen numbers ending in zero (such as 10, 100, etc.) are specified in\nInterval class (terms.py), all consective zeros are accidentally\ntrimmed.\n\nhttps://github.com/kayak/pypika/blob/master/pypika/terms.py#L952\n\nI guessed that a regular expression specified in 'self.trim_pattern'\nmight be inappropriate.\n\nhttps://github.com/kayak/pypika/blob/master/pypika/terms.py#L910\n\n--------------------------------------------------\n[Steps to reproduce]\n\n>>> from pypika import Interval\n>>> Interval(seconds=100).get_sql()\n\n--------------------------------------------------\n[Expected behavior]\n\n>>> Interval(seconds=100).get_sql()\n\n\"INTERVAL '100 SECOND'\"\n\n--------------------------------------------------\n[Actual behavior]\n\n>>> Interval(seconds=100).get_sql()\n\n\"INTERVAL '1 SECOND'\"\n"
+  },
+  {
+   "repo": "mpmath/mpmath",
+   "license": "BSD-3-Clause",
+   "instance_id": "mpmath__mpmath-903",
+   "commit": "1c53162296e108dc392240acf419001612b53b37",
+   "created": "2025-01-20",
+   "issue": "Interval arithmetic: incorrect results for min and max\n```\nConsider the following operation:\n\na = iv.mpf([0,1])\nb = 0.5\n\nmin(a,b)\n\nMpmath returns the range [0,1] though there is no posible value of a that can give a result greater than 0.5\n\nThe correct response is [0,0.5]\n```\n\nOriginal issue for #258: http://code.google.com/p/mpmath/issues/detail?id=218\nOriginal author: https://code.google.com/u/117464931809270512527/\n"
+  },
+  {
+   "repo": "python-babel/babel",
+   "license": "BSD-3-Clause",
+   "instance_id": "python-babel__babel-681",
+   "commit": "30355cadf58fc26fe87064a04901a321225df273",
+   "created": "2019-12-31",
+   "issue": "Very small decimal with disabled decimal_quantization\nHow to reproduce:\n```\nfrom babel.numbers import format_decimal\nfrom decimal import Decimal\n\nformat_decimal(Decimal('0.00000011'), locale='en', decimal_quantization=False)\n```\nResult:\n```\n  File \"babel/numbers.py\", line 386, in format_decimal\n    number, locale, decimal_quantization=decimal_quantization)\n  File \"babel/numbers.py\", line 857, in apply\n    number = self._quantize_value(value, locale, frac_prec)\n  File \"babel/numbers.py\", line 930, in _quantize_value\n    self._format_frac(b or '0', locale, frac_prec))\n  File \"babel/numbers.py\", line 937, in _format_frac\n    if max == 0 or (min == 0 and int(value) == 0):\nValueError: invalid literal for int() with base 10: '1E-7'\n```\nMy solution:\n```\ndef _quantize_value(self, value, locale, frac_prec):\n    quantum = get_decimal_quantum(frac_prec[1])\n    rounded = value.quantize(quantum)\n    # a, sep, b = str(rounded).partition(\".\")\n    a, sep, b = \"{:f}\".format(rounded).partition(\".\")\n    number = (self._format_int(a, self.int_prec[0],\n                               self.int_prec[1], locale) +\n              self._format_frac(b or '0', locale, frac_prec))\n    return number\n```"
+  },
+  {
+   "repo": "Textualize/rich",
+   "license": "MIT",
+   "instance_id": "textualize__rich-2806",
+   "commit": "b89d0362e8ebcb18902f0f0a206879f1829b5c0b",
+   "created": "2023-02-13",
+   "issue": "duplicated plots in jupyter\nHow can we avoid having duplicated plots on jupyter?\n\nWhen I run\n\n```\nimport gdsfactory as gf\ngf.components.bend_circular()\n```\n\nI get one plot in jupyter, thanks to  defining `def _repr_html_(self)`\n\nHowever when I run \n```\nfrom rich import pretty\n\npretty.install()\ngf.components.bend_circular()\n```\n\nI get two plots of the same component.\n"
+  }
+ ]
+}

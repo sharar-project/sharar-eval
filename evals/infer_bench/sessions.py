@@ -41,13 +41,13 @@ DEFAULT_DURATION = 300
 
 
 def is_session_corpus(corpus: str) -> bool:
-    return corpus in ("agent", "claude-code") or corpus.startswith("recorded:")
+    return corpus in ("agent", "claude-code") or corpus.startswith(("recorded:", "traces:"))
 
 
 def replay_dir(corpus: str) -> Path:
     from evals import datasets
-    if corpus == "claude-code":
-        raise SystemExit("infer-bench: claude-code sessions are replayed by agents:N/T")
+    if corpus == "claude-code" or corpus.startswith("traces:"):
+        raise SystemExit(f"infer-bench: {corpus} sessions are replayed by agents:N/T")
     if corpus == "agent":
         datasets.ensure(datasets.AGENTPERF_FILES)
         return datasets.ROOT / "replay" / "agentperf-default-v1"
@@ -55,6 +55,11 @@ def replay_dir(corpus: str) -> Path:
     if not (path / "manifest-arm64.json").exists():
         raise SystemExit(f"infer-bench: {path} is not a replay directory (infer-bench record convert writes one)")
     return path
+
+
+def set_digest(corpus: str) -> str:
+    """What `traces:SET` held, for the cell: the spec only names the directory."""
+    return json.loads((Path(corpus.split(":", 1)[1]).expanduser() / "manifest.json").read_text())["sha256"]
 
 
 def parse(dispatch: str) -> tuple[int | float, int]:

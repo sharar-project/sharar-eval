@@ -172,6 +172,21 @@ Qwen3.8-Flash-Next with thinking on: a median of 70 turns, ending at 91K tokens 
 are about 60K tokens at the median, their replies about 330. Turns run as the model would answer them: thinking on, sampled at the publishers' settings,
 stopping by themselves.
 
+**Copying or writing.** A drafter gains most where a reply repeats its context, and an n-gram lookup gets that without a
+model. So every recorded turn carries the share of its tokens such a lookup would have named right, and a level: low
+(under 30%), mixed, high (from 50%). In these sessions the levels hold 57%, 27% and 16% of the tokens; thinking is 21%
+copyable, the rest of a reply 65%. The one-agent line of the speed table is split by level, with the accepted length
+beside what the lookup drafter itself would reach on the same replies (`n-gram`): a gain at high copying alone is
+copying, and a learned drafter has to beat that column. The label needs only the text, so it is the same for every engine.
+
+**Sessions for a model.** `infer-bench gather --url URL --out SET --python PYTHON3.10` makes a set with the model that is
+served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,
+or `--user-url`'s, plays the user. It sees the agent's closing messages and the changed files, and writes each next message
+from them: an extension, a correction, something new to write, a question, a change of mind, in seeded proportions. One
+piece of work goes on until a prompt reaches 245K tokens, without compaction. The agent runs under Landlock
+(`jail.py`): it writes to its own directory only and reaches only the recording proxy. The set is pinned by its
+manifest, labelled by level and replayed with `--corpus traces:SET --dispatch agents:N/T`.
+
 **One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
 first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
 of them sees, so the logarithm of this number is the mean distance between the two frontiers along those lines. Several
@@ -195,9 +210,9 @@ process, when it runs in several). The most seen so far is 107 GiB (Flash-Next `
 | Get easier turns by being faster | The scored turns are fixed before the run |
 | Hold more memory | Free below the cap, not counted above it |
 
-What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; no session comes
-near 256K, where agents do go; each session holds one request from a person and no tool times; the history is
-Flash-Next's, which another model would not have written; and the interval covers which turns were drawn, not the
+What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; the public
+sessions end below 256K, hold one request from a person and are Flash-Next's, which another model would not have written
+(`gather` is for that; no gathered set is pinned yet); tool times are not replayed; and the interval covers which turns were drawn, not the
 difference between two launches.
 
 ## Principles

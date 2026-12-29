@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from evals import agent_replay
-from evals.infer_bench import client, hidden, metrics, sessions, speculation
+from evals.infer_bench import client, copying, hidden, metrics, sessions, speculation
 
 SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}  # the publishers' settings for the models served here
 MAX_TOKENS = 8192  # a reply's cap; a recorded length counts up to it (the longest are over 17,000)
@@ -61,21 +61,10 @@ def parse(dispatch: str) -> tuple[int, int]:
         raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T (N agents, T scored turns each)") from None
 
 
-def reply_text(m: dict) -> str:
-    """An assistant message about as the chat template writes it, for counting its tokens."""
-    calls = ""
-    for c in m.get("tool_calls") or []:
-        args = c["function"]["arguments"]
-        args = json.loads(args or "{}") if isinstance(args, str) else args
-        calls += f"<tool_call>\n<function={c['function']['name']}>\n" + "".join(
-            f"<parameter={k}>\n{v if isinstance(v, str) else json.dumps(v)}\n</parameter>\n" for k, v in args.items()) + "</function>\n</tool_call>"
-    return f"{m.get('reasoning_content') or ''}\n</think>\n\n{m.get('content') or ''}{calls}"
-
-
 def claude_code() -> list[dict]:
     """The pinned sessions, made once from the pinned file and kept beside it: their messages once, a row a turn."""
     from evals import datasets
-    path = datasets.ROOT / "open-swe-traces" / f"sessions-{CLAUDE_CODE['sessions']}-v1.jsonl"
+    path = datasets.ROOT / "open-swe-traces" / f"sessions-{CLAUDE_CODE['sessions']}-v2.jsonl"
     if not path.is_file():
         datasets.ensure([datasets.SWE_TRACES_FILE])
         made = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in pick_sessions(datasets.ROOT / datasets.SWE_TRACES_FILE))
@@ -87,10 +76,7 @@ def claude_code() -> list[dict]:
 
 def pick_sessions(parquet: Path) -> list[dict]:
     import pyarrow.parquet as pq
-    from tokenizers import Tokenizer
-
-    from evals import long_context
-    tok = Tokenizer.from_file(str(long_context.DEFAULT_TOKENIZER))
+    tok = copying.tokenizer()
     count = lambda text: len(tok.encode(text, add_special_tokens=False).ids)  # noqa: E731
     out, repos, (low, high) = [], set(), CLAUDE_CODE["tokens"]
     for batch in pq.ParquetFile(parquet).iter_batches(batch_size=50, columns=["repo", "license", "trajectory_id", "messages", "tools"]):
@@ -99,7 +85,7 @@ def pick_sessions(parquet: Path) -> list[dict]:
             if r["repo"] in repos or replies < CLAUDE_CODE["turns"] or r["license"] not in ("MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause"):
                 continue
             messages = [{k: v for k, v in m.items() if v is not None} for m in r["messages"]]
-            size = [count(reply_text(m) if m["role"] == "assistant" else m.get("content") or "") for m in messages]
+            size = [count(copying.reply_text(m) if m["role"] == "assistant" else m.get("content") or "") for m in messages]
             tools = [json.loads(t) if isinstance(t, str) else t for t in r["tools"]]
             before = count(json.dumps(tools))
             if not low <= before + sum(size) <= high:
@@ -113,9 +99,44 @@ def pick_sessions(parquet: Path) -> list[dict]:
             repos.add(r["repo"])
             out.append({"task_id": r["trajectory_id"], "repo": r["repo"], "license": r["license"], "tools": tools,
                         "messages": messages, "rows": rows})
+            copying.label(out[-1], tok, lambda row: copying.reply_text(messages[row["upto"]]))  # noqa: B023  used at once
             if len(out) == CLAUDE_CODE["sessions"]:
                 return out
     raise SystemExit(f"infer-bench: {parquet} holds only {len(out)} sessions that fit")
+
+
+def by_level(tasks: list[dict], recs: list[dict]) -> dict:
+    """One agent's turns grouped by how much their recorded reply copies: decode rate and accepted length, beside what
+    the lookup drafter would accept on the replies this engine wrote (copying.py). `moved`: the share of turns whose own
+    reply falls in another level than the recorded one."""
+    live = {r["item"]: r for r in recs}
+    said = lambda r: copying.reply_text({"reasoning_content": r["reasoning"], "content": r["text"],  # noqa: E731
+                                         "tool_calls": [{"function": c} for c in r.get("tool_calls") or []]})
+    groups: dict[str, list] = {name: [] for name, _ in copying.LEVELS}
+    tok, seen = copying.tokenizer(), {r["task"] for r in recs}
+    for task in (t for t in tasks if t["task_id"] in seen):
+        for row, hits in copying.replies(task, tok, lambda row: said(live[row["turn_id"]]) if row["turn_id"] in live else None):
+            groups[row["level"]].append((live[row["turn_id"]], hits))
+    out = {}
+    for name, found in groups.items():
+        ts, specs, n = [timing(r) for r, _ in found], [r.get("spec") or {} for r, _ in found], sum(len(h) for _, h in found)
+        decode, rounds = sum(t["decode"] for t in ts), sum(s.get("req_rounds") or 0 for s in specs)
+        out[name] = {"turns": len(found), "tokens": sum(metrics.tokens(r) for r, _ in found),
+                     "decode_tps": round(sum(t["tokens"] for t in ts) / decode, 2) if decode else None,
+                     "accept_length": round(sum(s.get("emitted") or 0 for s in specs) / rounds, 3) if rounds else None,
+                     "ngram_accept_length": round(n / sum(copying.rounds(h) for _, h in found), 3) if n else None,
+                     "copied": round(sum(sum(h) for _, h in found) / n, 3) if n else None,
+                     "moved": round(sum(copying.level(sum(h) / max(1, len(h))) != name for _, h in found) / len(found), 3) if found else None}
+    return out
+
+
+def load(corpus: str) -> list[dict]:
+    if corpus == "claude-code":
+        return claude_code()
+    if corpus.startswith("traces:"):
+        from evals.infer_bench import gather
+        return gather.load(Path(corpus.split(":", 1)[1]).expanduser())
+    return agent_replay.load_tasks(sessions.replay_dir(corpus))
 
 
 def turns_of(tasks: list[dict], agent: int, seed: int):
@@ -195,8 +216,7 @@ def summarize(recs: list[dict], n: int) -> dict:
 def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch: str, cell: Path, tag: str,
              thinking: str, engine: str) -> dict:
     n, t = parse(dispatch)
-    found = claude_code() if corpus == "claude-code" else agent_replay.load_tasks(sessions.replay_dir(corpus))
-    tasks = hidden.select([{**x, "id": x["task_id"]} for x in found],
+    tasks = hidden.select([{**x, "id": x["task_id"]} for x in load(corpus)],
                           spec.split, hidden.key(), f"{corpus} sessions")
     if not tasks:
         raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
@@ -219,7 +239,10 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
                 if left[0] <= 0:
                     return
             b = make(i, visit, task, row)
+            a = speculation.snapshot(url, engine) if n == 1 else None
             r = client.stream(url, b, t0, key)
+            if n == 1:  # alone on the server, a turn's counters are its own
+                r["spec"] = speculation.cell(engine, a, speculation.snapshot(url, engine), [r])
             r.update(item=row["turn_id"], agent=i, turn=k - WARMUP_TURNS, task=task["task_id"],
                      scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=min(row["target_output_tokens"], MAX_TOKENS))
             with lock:
@@ -241,5 +264,9 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
     s = summarize(log, n)
     if s["requests"] < n * t and not s["invalid"]:
         s["invalid"] = [f"{s['requests']} of {n * t} scored turns ran"]
+    if n == 1 and tasks[0]["rows"][0].get("level"):
+        s["levels"] = by_level(tasks, [r for r in log if r["scored"] and not r["error"] and r["chunks"] and metrics.tokens(r)])
+    if corpus.startswith("traces:"):
+        s["set"] = sessions.set_digest(corpus)
     # over the unscored turns too: the server's counters do not tell them apart
     return {**s, "spec": speculation.cell(engine, before, after, log)}

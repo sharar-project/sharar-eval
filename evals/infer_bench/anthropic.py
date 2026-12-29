@@ -2,9 +2,9 @@
 
 A request's system prompt becomes the system message; content blocks map as text -> text, tool_use -> an assistant
 tool call (input as JSON arguments), tool_result -> a tool message answering its call, placed before the user's text
-as OpenAI wants a tool message right after the call. Thinking and images are dropped: a replay regenerates thinking,
-and the engines replayed on are text-only. Tools keep name, description and input_schema (as parameters); server tools
-without a schema are dropped. Usage comes from the response: output_tokens (a stream's last message_delta), and the
+as OpenAI wants a tool message right after the call. Images are dropped, as the
+engines replayed on are text-only, and thinking unless asked for (gather.py keeps it). Tools keep name, description and
+input_schema (as parameters); server tools without a schema are dropped. Usage comes from the response: output_tokens (a stream's last message_delta), and the
 prompt as input plus cache-read and cache-written tokens.
 """
 from __future__ import annotations
@@ -18,8 +18,8 @@ def text_of(content) -> str:
     return "".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
 
 
-def to_chat(req: dict) -> dict:
-    """An Anthropic Messages request -> {model, messages, tools} in OpenAI chat form."""
+def to_chat(req: dict, thinking: bool = False) -> dict:
+    """An Anthropic Messages request -> {model, messages, tools} in OpenAI chat form; `thinking` keeps the history's."""
     msgs = [{"role": "system", "content": text_of(req["system"])}] if req.get("system") else []
     for m in req.get("messages") or []:
         blocks = [{"type": "text", "text": m["content"]}] if isinstance(m.get("content"), str) else m.get("content") or []
@@ -28,7 +28,9 @@ def to_chat(req: dict) -> dict:
             calls = [{"id": b.get("id"), "type": "function",
                       "function": {"name": b.get("name"), "arguments": json.dumps(b.get("input") or {})}}
                      for b in blocks if b.get("type") == "tool_use"]
-            msgs.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+            thought = "\n".join(b.get("thinking", "") for b in blocks if b.get("type") == "thinking") if thinking else ""
+            msgs.append({"role": "assistant", "content": text, **({"reasoning_content": thought} if thought else {}),
+                         **({"tool_calls": calls} if calls else {})})
             continue
         msgs += [{"role": "tool", "tool_call_id": b.get("tool_use_id"), "content": text_of(b.get("content"))}
                  for b in blocks if b.get("type") == "tool_result"]
