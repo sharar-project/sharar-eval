@@ -189,7 +189,8 @@ mean hard either: a learned drafter names 53% of the new tokens of sampled think
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,
 or `--user-url`'s, plays the user. It sees the agent's closing messages and the changed files, and writes each next message
 from them: an extension, a correction, something new to write, a question, a change of mind, in seeded proportions. One
-piece of work goes on until a prompt reaches 245K tokens, without compaction. The set is pinned by its
+piece of work goes on until a prompt reaches 235K tokens or the agent has filled its window (Claude Code keeps
+about 23K of 256K free), without compaction. The set is pinned by its
 manifest, labelled by level and replayed with `--corpus traces:SET --dispatch agents:N/T`.
 
 The agent runs in a sandbox (`sandbox.py`): Landlock, or bubblewrap on a kernel without Landlock's network rules (before

@@ -1,6 +1,6 @@
 """Make a set of long coding sessions for a model: Claude Code at work on real repositories, the model playing its user.
 
-    sharar-eval infer-bench gather --url URL --out SET [--sessions 8] [--parallel 4] [--tokens 245000]
+    sharar-eval infer-bench gather --url URL --out SET [--sessions 8] [--parallel 4] [--tokens 235000]
     sharar-eval infer-bench run --url URL --corpus traces:SET --dispatch agents:1/24,agents:4/10 ...
 
 A session is one evolving piece of work in one repository of projects.json, started from a real issue. The user is a
@@ -8,7 +8,7 @@ second conversation with the same model (or --user-url's) that sees what a perso
 messages, the agent's closing message and which files changed. It writes the opening request and every later one,
 after what just happened; what kind of message comes next (MOVES) is drawn from a seeded list, so that sessions also ask for new text
 and explanations instead of drifting into one habit. Its replies are not part of the recording. The session ends when a
-prompt reaches --tokens; nothing is compacted on the way.
+prompt reaches --tokens or the agent has no room for another; nothing is compacted on the way.
 
 The agent runs in a sandbox (sandbox.py: Landlock or bubblewrap): it writes only to its session's directory, reads the
 system and that directory, and connects only to its recording proxy. Nothing runs where the sandbox fails its own test.
@@ -55,6 +55,7 @@ MESSAGE_TOKENS = 1000  # of one message of the user
 MESSAGE_S = 5400  # the longest the agent may work on one message
 PORT = 31500
 COMPLETE = "reached the length"
+FULL = 0.85  # of the context: an agent refused for length from here on has filled it (Claude Code stops some 23K tokens short)
 
 MOVES = {  # what the user does next: (weight, instruction)
     "extend": (6, "Ask for the next piece of work that builds on what was just done: a related feature, a case it misses, a "
@@ -203,10 +204,11 @@ def record(project: Project, args, port: int, about: dict) -> dict:
     proxy = agent_traffic.Recorder("127.0.0.1", port, args.url, rec)
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     env = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_API_KEY": "none", "ANTHROPIC_MODEL": f"{model}[1m]",
-           "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(args.limit), "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000",
+           "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(args.limit),
            "DISABLE_COMPACT": "1", "DISABLE_AUTO_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
            "DISABLE_AUTOUPDATER": "1", "API_TIMEOUT_MS": "3600000"}
     rng, seen, log, t0, end = random.Random(f"{args.seed}:{project.spec['instance_id']}"), [], [], time.time(), None
+    size = 0
     try:
         while end is None:
             move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens)
@@ -214,7 +216,8 @@ def record(project: Project, args, port: int, about: dict) -> dict:
                 end = "the user wrote nothing"
                 break
             code, out = project.run(str(project.claude), "-p", said, "--tools", TOOLS, "--dangerously-skip-permissions", "--strict-mcp-config",
-                                    "--output-format", "json", *(["--continue"] if seen else []), port=port, timeout=MESSAGE_S, **env)
+                                    "--output-format", "json", *(["--continue"] if seen else []), port=port, timeout=MESSAGE_S,
+                                    CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(min(32000, (args.limit - size) // 2)), **env)
             try:
                 result = json.loads(out.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -225,7 +228,7 @@ def record(project: Project, args, port: int, about: dict) -> dict:
             print(f"{time.strftime('%T')} {project.name}: message {len(log)} ({move}), {result.get('num_turns')} steps, {size} tokens", flush=True)
             closing = str(result.get("result") or "")
             seen.append((said, f"{closing[:6000]}\n\nChanged so far:\n{changed.strip() or 'nothing'}"))
-            if size >= args.tokens:
+            if size >= args.tokens or result.get("is_error") and size >= FULL * args.limit and re.search(r"too long|context (length|window)|max_tokens", closing):
                 end = COMPLETE
             elif code is None:
                 end = f"one message took over {MESSAGE_S} s"
@@ -411,7 +414,7 @@ def add_parser(sub) -> None:
     p.add_argument("--sessions", type=int, default=8)
     p.add_argument("--parallel", type=int, default=4, help="sessions at a time (default %(default)s)")
     p.add_argument("--projects", help="only these repositories of projects.json, by name, comma-separated")
-    p.add_argument("--tokens", type=int, default=245_000, help="a session ends once a prompt is this long (default %(default)s)")
+    p.add_argument("--tokens", type=int, default=235_000, help="a session ends once a prompt is this long (default %(default)s)")
     p.add_argument("--limit", type=int, default=262_144, help="the server's context length (default %(default)s)")
     p.add_argument("--hours", type=float, default=6, help="a session gets no new message after this (default %(default)s)")
     p.add_argument("--user-url", help="another server to play the user (OpenAI chat completions)")
