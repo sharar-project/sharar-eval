@@ -5,7 +5,7 @@ nothing. The lookup is prompt-lookup decoding as engines ship it: the longest of
 latest place, and what followed there. A token is copied when that names it, new when not.
 
 split() tells the two apart token by token, from the draft rounds an engine reports (Hibana's request traces, `run
---engine-traces DIR`); no rounds, no split. A round is shared equally by the tokens it emitted, and the accepted length
+--engine-traces DIR`, or vLLM's stream with token ids, `--token-ids`: a chunk is a round); no rounds, no split. A round is shared equally by the tokens it emitted, and the accepted length
 of a kind of token is its count over its shares. Beside it stands what the lookup alone would accept (DEPTH tokens a
 draft) on the same replies. Adding perfect copying to a learned drafter moved its number on new tokens by 0.1% in
 simulation (Flash-Next, Muse). Thinking and the rest are kept apart: both hold copied text, in different shares.
@@ -118,6 +118,25 @@ def traced(directory: Path, start: float, end: float) -> list[dict]:
     return out
 
 
+def streamed(recs: list[dict]) -> list[dict]:
+    """The same from replies streamed with their token ids (client.py), which leave the records: a chunk is a round, the
+    first one the prefill's. A reply whose ids are not all there is left out."""
+    out = []
+    for r in recs:
+        prompt, ids = r.pop("prompt_ids", None), r.pop("output_ids", None)
+        if prompt and ids and r.get("scored", True) and not r["error"] and len(ids) == (r["usage"] or {}).get("completion_tokens"):
+            out.append({"prompt": prompt.tolist(), "output": ids.tolist(), "rounds": r["rounds"][1:], "thought": r.get("thought_tokens", 0)})
+    return out
+
+
+def merged(recs: list[dict], spec: dict | None) -> str | None:
+    """Why the chunks are not the rounds: a server that lags joins several into one, which then looks like more accepted
+    tokens than its own counter has."""
+    seen = sum(size - 1 for r in recs for size in r.get("rounds", ())[1:])
+    counted = (spec or {}).get("accepted")
+    return f"the chunks hold {seen} accepted tokens and the server counted {counted}" if counted is not None and seen > 1.05 * counted + 10 else None
+
+
 def think_end(url: str) -> int | None:
     """The served model's `</think>`, where that is one token."""
     try:
@@ -138,7 +157,7 @@ def split(requests: list[dict], think_end: int | None) -> dict | None:
         lookup.add(r["prompt"])
         out = r["output"]
         hits = lookup.add(out)
-        thought = out.index(think_end) + 1 if think_end in out else len(out) if think_end is not None else 0
+        thought = r["thought"] if "thought" in r else out.index(think_end) + 1 if think_end in out else len(out) if think_end is not None else 0
         first = max(0, len(out) - sum(r["rounds"]))  # the prefill's own token, before the first round
         own, alone = shares(r["rounds"], len(out) - first), shares(lookup_rounds(hits[first:]), len(out) - first)
         for i, (a, b) in enumerate(zip(own, alone), first):

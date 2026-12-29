@@ -353,12 +353,16 @@ def fixed_turns(url: str, key: str | None, model: str, spec, tasks: list[dict], 
 def finish(cell: Path, corpus: str, engine: str, url: str, before: dict | None, log: list[dict], n: int, expected: int) -> dict:
     after = speculation.snapshot(url, engine)
     log.sort(key=lambda r: (r["agent"], r["turn"], r.get("step", 0)))
+    found = copying.streamed(log)
     with open(cell / "requests.jsonl", "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in log)
     s = summarize(log, n)
+    s["spec"] = speculation.cell(engine, before, after, log)  # over the unscored turns too: a server's counters do not tell them apart
+    if found:
+        s["copying"] = None if (why := copying.merged(log, s["spec"])) else copying.split(found, None)
+        s.update({"copying_missing": why} if why else {})
     if s["requests"] < expected:
         s["invalid"] = [f"{s['requests']} of {expected} scored turns ran", *(s["invalid"] or [])]
     if corpus.startswith("traces:"):
         s["set"] = sessions.set_digest(corpus)
-    # over the unscored turns too: the server's counters do not tell them apart
-    return {**s, "spec": speculation.cell(engine, before, after, log)}
+    return s

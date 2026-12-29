@@ -192,6 +192,7 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
             else:
                 recs = closed_loop(args.url, args.api_key, bodies, n)
         after = speculation.snapshot(args.url, args.engine)
+        found = copying.streamed(recs)
         logged = [{"item": it["id"], "prompt_sha256": prompt_sha256(it, b),
                    "request": {k: v for k, v in b.items() if k not in ("messages", "tools")},
                    **({"grade": it["grade"]} if "grade" in it else {}),
@@ -202,6 +203,9 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
         summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
                    "sampling": spec.sampling, **(openloop.summarize(logged, rate, cap) if dispatch.startswith("poisson:") else metrics.summarize(logged, n)),
                    "spec": speculation.cell(args.engine, before, after, recs)}
+        if found:
+            why = copying.merged(recs, summary["spec"])
+            summary.update({"copying": None, "copying_missing": why} if why else {"copying": copying.split(found, None)})
         if getattr(args, "reference", None):
             summary = reference.apply(summary, logged, Path(args.reference))
     if traces := getattr(args, "engine_traces", None):
@@ -215,10 +219,12 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
 
 
 def extra(args) -> dict | None:
-    """--extra's fields, with --logprobs K's request fields (they change what the engine sends, so the spec hash)."""
+    """--extra's fields, with --logprobs K's and --token-ids' request fields (they change what the engine sends, so the spec hash)."""
     out = json.loads(args.extra) if args.extra else {}
     if args.logprobs:
         out.update(logprobs=True, top_logprobs=args.logprobs)
+    if args.token_ids:
+        out.update(return_token_ids=True)
     return out or None
 
 
@@ -561,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--measure", type=csv, help="power,memory: sampled through each cell (nvidia-smi, tegrastats, powermetrics)")
     r.add_argument("--engine-traces", metavar="DIR", help="where Hibana, started with HIBANA_TRACES=DIR, writes its request "
                    "traces: accepted length on copied and on new tokens apart (copying.py)")
+    r.add_argument("--token-ids", action="store_true", help="the same split from vLLM: every chunk comes with its token ids, and the first "
+                   "with the prompt's, which costs a long prompt some milliseconds")
     r.add_argument("--engine-pid", type=int, help="with --measure memory: also the engine process's resident memory")
     r.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json (flush, self-description)")
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")

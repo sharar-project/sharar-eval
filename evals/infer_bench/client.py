@@ -1,12 +1,14 @@
 """One streamed chat request, recorded for the log: when it was sent, every content chunk's arrival time and length,
 the text (reply and reasoning apart), the tool calls (deltas joined per index, only when there are some), usage, finish
 reason, or the error. Where the engine sends them: its own per-request speculation counters (SGLang's `sglext`,
-llama.cpp's `timings`; evals/infer_bench/speculation.py) and, when the request asked, the logprobs of every token (L0)."""
+llama.cpp's `timings`; evals/infer_bench/speculation.py) and, when the request asked, the logprobs of every token (L0) or
+the token ids of the prompt and of every chunk (vLLM's `return_token_ids`; copying.streamed takes them out again)."""
 from __future__ import annotations
 
 import json
 import time
 import urllib.request
+from array import array
 
 
 def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: float = 3600, stop=None) -> dict:
@@ -34,6 +36,8 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
                 for k in ("sglext", "timings"):
                     if chunk.get(k):
                         rec[k] = chunk[k]
+                if chunk.get("prompt_token_ids"):
+                    rec["prompt_ids"] = array("I", chunk["prompt_token_ids"])
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
                     content = delta.get("content") or ""
@@ -49,6 +53,11 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
                         rec["chunks"].append([round(time.monotonic() - t0, 6), len(content) + len(thought) + called])
                         text.append(content)
                         reasoning.append(thought)
+                    if ids := choice.get("token_ids"):
+                        rec.setdefault("rounds", []).append(len(ids))
+                        rec.setdefault("output_ids", array("I")).extend(ids)
+                        if thought:
+                            rec["thought_tokens"] = len(rec["output_ids"])
                     rec["finish"] = choice.get("finish_reason") or rec["finish"]
                     if body.get("logprobs") and (choice.get("logprobs") or {}).get("content"):
                         rec.setdefault("logprobs", []).extend(choice["logprobs"]["content"])

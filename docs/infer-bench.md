@@ -184,7 +184,7 @@ model-card`, which takes its own settings from its generation config.
 
 **Copying or writing.** A drafter gains most where a reply repeats its context, and an n-gram lookup gets that without a
 model. Where the engine reports its draft rounds (Hibana's traces: start it with `HIBANA_TRACES=DIR`, run with
-`--engine-traces DIR`), the one-agent line is followed by the accepted length on copied tokens and on new ones, for
+`--engine-traces DIR`; vLLM: run with `--token-ids`), the one-agent line is followed by the accepted length on copied tokens and on new ones, for
 thinking and for the rest of the reply, each beside what the lookup alone would reach on the same tokens. A token is
 copied when the lookup names it. A gain on copied tokens alone is copying; a lookup alone stays at 1.03 to 1.05 on new
 ones, and adding a perfect one to a learned drafter moved its new-token number by 0.1% (simulated on 1,300 logged

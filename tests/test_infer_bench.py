@@ -1566,3 +1566,26 @@ def test_fixed_turns_are_the_same_at_every_load_and_never_cached(server, tmp_pat
     sp = spec.build(None, corpus="code", sampling="model-card:min_p=0.005,temperature=1.0,top_p=1.0")
     b = agents.body(sp, "m", tasks[0], tasks[0]["rows"][5], "ns ", "on")
     assert (b["min_p"], b["top_p"]) == (0.005, 1.0) and "top_k" not in b
+
+
+def test_a_stream_with_token_ids_gives_the_draft_rounds(monkeypatch):
+    import io
+    from array import array
+
+    from evals.infer_bench import client, copying
+    chunk = lambda delta, ids=None, **top: "data: " + json.dumps({"choices": [{"delta": delta, "token_ids": ids}], **top}) + "\n\n"  # noqa: E731
+    sent = (chunk({"role": "assistant", "content": ""}, prompt_token_ids=[5, 6]) + chunk({"reasoning": "hm"}, [1]) + chunk({"reasoning": "so"}, [2, 3])
+            + chunk({}, [4]) + chunk({"content": "yes"}, [7, 8, 9]) + "data: [DONE]\n")
+    monkeypatch.setattr(client.urllib.request, "urlopen", lambda req, timeout: io.BytesIO(sent.encode()))
+    got = client.stream("http://x", {}, 0.0)
+    assert (got["rounds"], got["thought_tokens"], got["error"]) == ([1, 2, 1, 3], 3, None)
+    assert got["prompt_ids"].tolist() == [5, 6] and got["output_ids"].tolist() == [1, 2, 3, 4, 7, 8, 9]
+    rec = lambda: {"prompt_ids": array("I", [1, 2, 3, 4, 5]), "output_ids": array("I", [9, 1, 2, 3, 4, 5, 8]), "rounds": [1, 3, 3],  # noqa: E731
+                   "thought_tokens": 1, "usage": {"completion_tokens": 7}, "error": None}
+    recs = [rec(), {**rec(), "scored": False}, {**rec(), "usage": {"completion_tokens": 9}}]
+    [r] = copying.streamed(recs)
+    assert r["rounds"] == [3, 3] and r["thought"] == 1 and all("prompt_ids" not in x and json.dumps(x) for x in recs)
+    s = copying.split([r], None)
+    assert s["thinking"] == {} and s["rest"]["copied"]["tokens"] == 2 and s["rest"]["new"]["accept_length"] == 3.0
+    assert copying.merged(recs, {"accepted": 12}) is None and copying.merged(recs, None) is None
+    assert "server counted 1" in copying.merged(recs, {"accepted": 1})
