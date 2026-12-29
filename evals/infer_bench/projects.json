@@ -64,6 +64,103 @@
    "commit": "b89d0362e8ebcb18902f0f0a206879f1829b5c0b",
    "created": "2023-02-13",
    "issue": "duplicated plots in jupyter\nHow can we avoid having duplicated plots on jupyter?\n\nWhen I run\n\n```\nimport gdsfactory as gf\ngf.components.bend_circular()\n```\n\nI get one plot in jupyter, thanks to  defining `def _repr_html_(self)`\n\nHowever when I run \n```\nfrom rich import pretty\n\npretty.install()\ngf.components.bend_circular()\n```\n\nI get two plots of the same component.\n"
+  },
+  {
+   "repo": "joke2k/faker",
+   "license": "MIT",
+   "instance_id": "joke2k__faker-2104",
+   "commit": "4240ef8fc783c0c1598085b596783ace9ccaee03",
+   "created": "2024-09-17",
+   "issue": "slug() - returns an empty string in some locales\n* Faker version: 28.4.1\n* OS: Mac\n\nWhen using certain locales (e.g. `jp_JP`), the `slug` fake returns an empty string. I had a quick look and this is probably because the `slugify` decorator disallows unicode characters (which makes sense) and the fake is using the `text` fake under the hood - not anticipating that it is going to return unicode characters.\n\n### Steps to reproduce\n\n1. `fake = Faker(\"jp_JP\")`\n2. `fake.slug()`\n\n### Expected behavior\n\nThe `slug` fake should never return an empty string\n\n### Actual behavior\n\nThe `slug` fake returns an empty string in some locales.\n",
+   "install": [
+    "-q -e .",
+    "-q pytest freezegun ukpostcodeparser validators sphinx Pillow xmltodict"
+   ]
+  },
+  {
+   "repo": "PyFilesystem/pyfilesystem2",
+   "license": "MIT",
+   "instance_id": "pyfilesystem__pyfilesystem2-462",
+   "commit": "ac8a91add9259c5be2caf1746be1db146ea78390",
+   "created": "2021-03-20",
+   "issue": "FTPFS should use MDTM\nRegarding fs.ftpfs.FS.getinfo (https://github.com/PyFilesystem/pyfilesystem2/blob/64d7a52e1f3037f33937f91e9db812cafdbbafc0/fs/ftpfs.py#L648)\n\nThat function tries to use MLST to retrieve arbitrary information of a single file and defaults to LIST if MLST is not supported. \nThis makes `fs.copy_dir_if_newer` incredibly inefficient on systems that do not support MLST. \n\nImo, an easy solution would be to possibly support MDTM as a fallback if only the modified datetime is requested, e.g. if `namespace == (\"detail\", \"modified\")`.\nAnother, probably more complex improvement, would be to cache the LIST response rather than call it for every single file.\n\nI can submit a PR for the first suggestion, if I get the okay that this is something that should be included. Possibly also the second, although I'm not sure yet how to best implement that.",
+   "install": [
+    "-q -e .",
+    "-q -r tests/requirements.txt",
+    "-q pytest"
+   ]
+  },
+  {
+   "repo": "pipxproject/pipx",
+   "license": "MIT",
+   "instance_id": "pipxproject__pipx-674",
+   "commit": "ad0d227fba043773c6c743d419014ab7a648de3f",
+   "created": "2021-04-18",
+   "issue": "clear_line() isn't working on Windows Powershell\n<!--\nThank you for filing a bug! Please feel free to answer as much or as little of this template as you can.\n\nPlease check pipx's Troubleshooting page to see if any of those solutions help solve your issue:\nhttps://pipxproject.github.io/pipx/troubleshooting/\n-->\n\n**Describe the bug**\n<!-- Please be as detailed as possible! -->\nI think this may be an \"upstream\" bug, but I just wanted to note it.\n\nIf `colorama.init()` has been executed in pipx (normal operation), executing `pipx.animate.clear_line()` does not actually erase the current line on Powershell in Windows.\n\nI commented out the `colorama.init()` statement and on Windows powershell, the `clear_line()` functions properly and erases the final animation frame.\n\n**How to reproduce**\n<!-- If possible, include output of `pipx --verbose ...` -->\nOn Windows Powershell:\n```shell\npipx install nox\npipx reinstall-all\n```\n\nWhat is output is that \"nox\" is short enough that one can tell that \"upgrading shared libraries\" is not erased before \"uninstalled nox!\" (see the \"ies\" still visible past the stars):\n\n```shell\n> pipx reinstall-all\nuninstalled nox! ✨ 🌟 ✨ies\n  installed package nox 2020.12.31, Python 3.9.4\n  These apps are now globally available\n    - nox.exe\n    - tox-to-nox.exe\ndone! ✨ 🌟 ✨\n>\n```",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov"
+   ]
+  },
+  {
+   "repo": "dask-contrib/dask-expr",
+   "license": "BSD-3-Clause",
+   "instance_id": "dask-contrib__dask-expr-901",
+   "commit": "ed5d051511bdbffe75f2fe24aea19dd3d2301a88",
+   "created": "2024-02-27",
+   "issue": "RecursionError after assigning empty list of columns\nRan into this during some unittesting. Although a bit odd, this code runs fine with query-planning disabled\n```python\nimport dask\ndask.config.set({'dataframe.query-planning': False})\nimport dask.dataframe as dd\nimport pandas as pd\n\nddf = dd.from_pandas(pd.DataFrame({'a': [1]}), npartitions=1)\nprint(ddf.columns)\nddf[[]] = ddf[[]].astype(str)\nprint(ddf.columns)\n```\n>Index(['a'], dtype='object')\n>Index(['a'], dtype='object')\n\nBut with query-planning enabled, it throws a recursion error when trying to access the columns the second time.\n```python\nimport dask\ndask.config.set({'dataframe.query-planning': True})\nimport dask.dataframe as dd\nimport pandas as pd\n\nddf = dd.from_pandas(pd.DataFrame({'a': [1]}), npartitions=1)\nprint(ddf.columns)\nddf[[]] = ddf[[]].astype(str)\nprint(ddf.columns)\n```\n>Index(['a'], dtype='object')\nTraceback (most recent call last):\n  File \".../dev.py\", line 9, in <module>\n    print(ddf.columns)\n  File \".../python3.10/site-packages/dask_expr/_collection.py\", line 350, in columns\n    return self._meta.columns\n  File \".../python3.10/site-packages/dask_expr/_collection.py\", line 297, in _meta\n    return self.expr._meta\n  File \".../python3.10/site-packages/dask_expr/_collection.py\", line 297, in _meta\n    return self.expr._meta\n  File \".../python3.10/site-packages/dask_expr/_collection.py\", line 297, in _meta\n    return self.expr._meta\n  [Previous line repeated 995 more times]\nRecursionError: maximum recursion depth exceeded\n\nVersions:\n* dask == 2024.2.1\n* dask-expr == 0.5.2\n* pandas == 2.1.4",
+   "install": [
+    "-q pytest pytest-cov pytest-xdist",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "holoviz/holoviews",
+   "license": "BSD-3-Clause",
+   "instance_id": "holoviz__holoviews-6534",
+   "commit": "7b2161eb84d354ebc07be1bc68e68bddd1f83808",
+   "created": "2025-03-13",
+   "issue": "ValueError when updating polyline using PolyEdit tool\nhttps://github.com/holoviz/holoviews/blob/53e904958d5c07b467b4d8ab3683c1c1df30263b/holoviews/plotting/bokeh/callbacks.py#L1410\n\nWhen updating polyline using PolyEdit tool this line results in the following error: \n\n`ValueError: The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()`\n\nThe reason for it is in case of EditTool value[2] is a list of numpy arrays, not a str, so quick fix would be to add extra condition to this elif:\n\n`\nelif (\n    isinstance(values, list)\n    and len(values) == 4\n    and isinstance(values[2], str )  # Without this line bokeh failes to process updated polylines\n    and values[2] in (\"big\", \"little\")\n    and isinstance(values[3], list)\n):\n`\n",
+   "install": [
+    "-e .[tests] --quiet",
+    "-q coverage pytest-cov"
+   ]
+  },
+  {
+   "repo": "trailofbits/pip-audit",
+   "license": "Apache-2.0",
+   "instance_id": "trailofbits__pip-audit-359",
+   "commit": "62481f22ffc2ac8995ab1f7ef045d22065547901",
+   "created": "2022-08-24",
+   "issue": "Bug: assertion tripped when auditing a URL-style requirement without egg marker\nI noticed this while root-causing #349.\n\nThe following:\n\n```bash\npip-audit -r <(echo 'git+https://github.com/unbit/uwsgi.git@1bb9ad77c6d2d310c2d6d1d9ad62de61f725b824')\n```\n\nfails with:\n\n```\nTraceback (most recent call last):\n  File \"/Users/william/devel/pip-audit/env/bin/pip-audit\", line 8, in <module>\n    sys.exit(audit())\n  File \"/Users/william/devel/pip-audit/pip_audit/_cli.py\", line 432, in audit\n    for (spec, vulns) in auditor.audit(source):\n  File \"/Users/william/devel/pip-audit/pip_audit/_audit.py\", line 66, in audit\n    for dep, vulns in self._service.query_all(specs):\n  File \"/Users/william/devel/pip-audit/pip_audit/_service/interface.py\", line 150, in query_all\n    for spec in specs:\n  File \"/Users/william/devel/pip-audit/pip_audit/_dependency_source/requirement.py\", line 104, in collect\n    assert isinstance(req, EditableRequirement)\nAssertionError\n```\n\n...which is:\n\n```python\nfor req in rf.requirements:\n    if req.req is None:\n        # For editable requirements that don't have an egg fragment that lists the\n        # the package name and version, `pip-requirements-parser` won't attach a\n        # `Requirement` object to the `InstallRequirement`.\n        #\n        # In this case, we can't audit the dependency so we should signal to the\n        # caller that we're skipping it.\n        assert isinstance(req, EditableRequirement)\n        yield SkippedDependency(\n            name=req.requirement_line.line,\n            skip_reason=\"could not deduce package/specifier pair from requirement, \"\n            \"please specify them with #egg=your_package_name==your_package_version\",\n        )\n        continue\n```\n\nThe `assert` here feels spurious -- we should support URL requirements that aren't marked as editable.\n\nCC @tetsuo-cpp for thoughts, since I think this was your change.",
+   "install": [
+    "-q -e .[test]",
+    "-q \"cyclonedx-python-lib>=2.0.0,!=2.5.0,<5.0.0\""
+   ]
+  },
+  {
+   "repo": "salesforce/policy_sentry",
+   "license": "MIT",
+   "instance_id": "salesforce__policy_sentry-526",
+   "commit": "1e64b8b8e2c0661c08a32067754ce052cdfe2caa",
+   "created": "2024-12-15",
+   "issue": "Actions table query reports Conditions incorrectly\nI installed policy_sentry yesterday with pip.\n```\n$ policy_sentry --version\npolicy_sentry, version 0.13.1\n```\n\nWhen I query the Conditions table for Actions which support iam:PermissionsBoundary, iam:CreateRole comes up:\n```\n$ policy_sentry query action-table -s iam -c iam:PermissionsBoundary\nIAM actions under iam service that support the iam:PermissionsBoundary condition only:\niam:AttachRolePolicy\niam:AttachUserPolicy\niam:CreateRole <=======\niam:CreateUser\niam:DeleteRolePermissionsBoundary\niam:DeleteRolePolicy\niam:DeleteUserPermissionsBoundary\niam:DeleteUserPolicy\niam:DetachRolePolicy\niam:DetachUserPolicy\niam:PutRolePermissionsBoundary\niam:PutRolePolicy\niam:PutUserPermissionsBoundary\niam:PutUserPolicy\n```\n\nBut when I query the Action table for iam:CreateRole, the condition_keys element does NOT contain iam:PermissionsBoundary:\n```\n$ policy_sentry query action-table -s iam -n CreateRole\n{\n    \"iam\": [\n        {\n            \"action\": \"iam:CreateRole\",\n            \"description\": \"Grants permission to create a new role\",\n            \"access_level\": \"Permissions management\",\n            \"api_documentation_link\": \"https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateRole.html\",\n            \"resource_arn_format\": \"arn:${Partition}:iam::${Account}:role/${RoleNameWithPath}\",\n            \"condition_keys\": [\n                \"aws:ResourceTag/${TagKey}\",  <======\n                \"iam:ResourceTag/${TagKey}\"\n            ],\n            \"dependent_actions\": []\n        },\n        {\n            \"action\": \"iam:CreateRole\",\n            \"description\": \"Grants permission to create a new role\",\n            \"access_level\": \"Permissions management\",\n            \"api_documentation_link\": \"https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateRole.html\",\n            \"resource_arn_format\": \"*\",\n            \"condition_keys\": [\n                \"aws:ResourceTag/${TagKey}\",  <======\n                \"iam:ResourceTag/${TagKey}\"\n            ],\n            \"dependent_actions\": []\n        }\n    ]\n}\n```\n\nMaybe this is because the SAR has more than one entry in the resource_types[] array? TBH I'm not even sure how to interpret this phenomenon in the SAR, which shows up as split cells in the table, e.g. [iam:CreateRole](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html#awsidentityandaccessmanagementiam-CreateRole)\n\nActually, trying other Actions it seems policy_sentry just doesn't report Condtion Keys at all? e.g.\n```\n$ policy_sentry query action-table -s lambda -n CreateEventSourceMapping\n{\n    \"lambda\": [\n        {\n            \"action\": \"lambda:CreateEventSourceMapping\",\n            \"description\": \"Grants permission to create a mapping between an event source and an AWS Lambda function\",\n            \"access_level\": \"Write\",\n            \"api_documentation_link\": \"https://docs.aws.amazon.com/lambda/latest/dg/API_CreateEventSourceMapping.html\",\n            \"resource_arn_format\": \"*\",\n            \"condition_keys\": [],  <======\n            \"dependent_actions\": []\n        }\n    ]\n}\n```\ncompare with https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html#awslambda-CreateEventSourceMapping",
+   "install": [
+    "-q -r requirements.txt",
+    "-q -r requirements-dev.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "SciTools/cartopy",
+   "license": "BSD-3-Clause",
+   "instance_id": "scitools__cartopy-2378",
+   "commit": "631a8db383276efa447404066d817462793024f7",
+   "created": "2024-04-28",
+   "issue": "Error initializing LambertConformal projection on sphere with 0.23\n### Description\n<!-- Please provide a general introduction to the issue/proposal. -->\nFound this while trying to upgrade MetPy's CI to run with Cartopy 0.23.\n\n<!--\nIf you are reporting a bug, attach the *entire* traceback from Python.\n\nIf you are proposing an enhancement/new feature, provide links to related articles, reference examples, etc.\n\nIf you are asking a question, please ask on StackOverflow and use the cartopy tag. All cartopy\nquestions on StackOverflow can be found at https://stackoverflow.com/questions/tagged/cartopy\n-->\n\n#### Code to reproduce\n\n```python\nimport cartopy.crs as ccrs\nccrs.LambertConformal(globe=ccrs.Globe(ellipse='sphere'))\n```\n\n#### Traceback\n\n```pytb\n---------------------------------------------------------------------------\nGEOSException                             Traceback (most recent call last)\nCell In[2], line 1\n----> 1 ccrs.LambertConformal(globe=ccrs.Globe(ellipse='sphere'))\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/cartopy/crs.py:1795](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/cartopy/crs.py#line=1794), in LambertConformal.__init__(self, central_longitude, central_latitude, false_easting, false_northing, standard_parallels, globe, cutoff)\n   1790     lons[1:-1] = np.linspace(central_longitude - 180 + 0.001,\n   1791                              central_longitude + 180 - 0.001, n)\n   1793 points = self.transform_points(PlateCarree(globe=globe), lons, lats)\n-> 1795 self._boundary = sgeom.LinearRing(points)\n   1796 mins = np.min(points, axis=0)\n   1797 maxs = np.max(points, axis=0)\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/geometry/polygon.py:104](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/geometry/polygon.py#line=103), in LinearRing.__new__(self, coordinates)\n     99 if len(coordinates) == 0:\n    100     # empty geometry\n    101     # TODO better constructor + should shapely.linearrings handle this?\n    102     return shapely.from_wkt(\"LINEARRING EMPTY\")\n--> 104 geom = shapely.linearrings(coordinates)\n    105 if not isinstance(geom, LinearRing):\n    106     raise ValueError(\"Invalid values passed to LinearRing constructor\")\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/decorators.py:77](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/decorators.py#line=76), in multithreading_enabled.<locals>.wrapped(*args, **kwargs)\n     75     for arr in array_args:\n     76         arr.flags.writeable = False\n---> 77     return func(*args, **kwargs)\n     78 finally:\n     79     for arr, old_flag in zip(array_args, old_flags):\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/creation.py:171](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/creation.py#line=170), in linearrings(coords, y, z, indices, out, **kwargs)\n    169 coords = _xyz_to_coords(coords, y, z)\n    170 if indices is None:\n--> 171     return lib.linearrings(coords, out=out, **kwargs)\n    172 else:\n    173     return simple_geometries_1d(coords, indices, GeometryType.LINEARRING, out=out)\n\nGEOSException: IllegalArgumentException: Points of LinearRing do not form a closed linestring\n```\n\n<details>\n <summary>Full environment definition</summary>\n\n<!-- fill in the following information as appropriate -->\n\n### Operating system\n\n\n### Cartopy version\n0.23\n\nShapely 2.0.4\n</details>\n",
+   "install": [
+    "-q -e .[test]"
+   ]
   }
  ]
 }
