@@ -490,6 +490,437 @@
    "install": [
     "-q -e \".[dev]\""
    ]
+  },
+  {
+   "repo": "matchms/matchms",
+   "license": "Apache-2.0",
+   "instance_id": "matchms__matchms-809",
+   "commit": "0b1707bd866f56404e4056df678af12a4bc20141",
+   "created": "2025-06-13",
+   "issue": "matchms fails when reading spectra where abundance is in scientific notation\nExample spectrum - spotted in the MSDial EI RI library.\n\nFunny thing is our regex only handles lower case `e` notation while this uses upper case.\n\nMakes me think if we shouldn't just leave the parsing of stuff to python and try to just identify the tokens based on separator?\n\n``` tokens = re.findall(r\"(\\d+(?:\\.\\d+)?(?:e[-+]?\\d+)?)\", peak)```\n```\nNAME: C10 FAME\nEXACTMASS: 186.16198\nFORMULA: C11H22O2\nONTOLOGY: Fatty acid methyl esters\nINCHIKEY: YRHYCMZPEVDGFQ-UHFFFAOYSA-N\nSMILES: CCCCCCCCCC(=O)OC\nRETENTIONINDEX: 1325\nIONMODE: Positive\nINSTRUMENTTYPE: GC-EI-TOF\nCOMMENT: DB#=FiehnLibVolatile0005; origin=Volatile Fiehn Library for Metabolic Profiling\nNum Peaks: 169\n30\t0.629467\n31\t1.545269\n33\t0.272632\n36\t0.02421\n37\t0.313882\n38\t0.539016\n39\t17.716311\n40\t1.915948\n41\t35.4716\n42\t9.51272\n43\t36.860957\n44\t0.788644\n45\t2.384747\n46\t0.104509\n47\t0.031949\n48\t0.035996\n49\t0.052609\n50\t0.529644\n51\t0.838982\n52\t0.365568\n53\t2.854753\n54\t1.750452\n55\t29.439195\n56\t4.268605\n57\t8.867918\n58\t0.591554\n59\t19.854767\n60\t0.49308\n61\t0.379342\n62\t0.260846\n63\t0.557191\n64\t0.08541\n65\t0.63394\n66\t0.192617\n67\t2.198946\n68\t1.443245\n69\t7.300356\n70\t1.714883\n71\t2.948257\n72\t0.322756\n73\t1.743069\n74\t100\n75\t9.275516\n76\t0.745407\n77\t0.361379\n78\t0.038481\n79\t0.615978\n80\t0.123323\n81\t1.452119\n82\t0.612854\n83\t3.739813\n84\t2.643535\n85\t1.788933\n86\t0.278383\n87\t44.905938\n88\t3.900623\n89\t0.580976\n90\t0.037416\n91\t0.023074\n92\t0.025701\n93\t0.21129\n94\t0.043806\n95\t0.774303\n96\t0.156408\n97\t2.040479\n98\t1.468662\n99\t0.256302\n100\t0.217679\n101\t5.157853\n102\t0.416331\n103\t0.024423\n107\t0.071992\n108\t0.018459\n109\t0.002485\n110\t0.228329\n111\t0.387719\n112\t0.390062\n113\t0.245724\n114\t0.05765\n115\t2.589718\n116\t0.396239\n120\t0.001136\n121\t0.032375\n122\t0.007242\n123\t0.027831\n124\t0.013561\n125\t0.150728\n126\t0.114094\n127\t0.07966\n129\t2.578359\n130\t0.256231\n132\t0.005254\n135\t0.102876\n136\t0.03486\n137\t0.071424\n138\t0.021157\n139\t0.314024\n140\t0.065886\n141\t2.280949\n142\t2.305443\n143\t7.497659\n144\t0.656233\n145\t0.026056\n148\t0.005112\n152\t0.034576\n153\t0.069223\n154\t0.035073\n155\t2.668384\n156\t0.291446\n157\t1.242179\n158\t0.131985\n161\t0.008875\n163\t0.018956\n167\t0.000213\n169\t0.00923\n170\t0.000142\n171\t0.011928\n172\t0.001704\n174\t0.002556\n175\t0.000781\n182\t0.003053\n184\t0.000284\n185\t0.008023\n186\t0.458362\n187\t0.050195\n188\t0.004189\n191\t0.000142\n192\t0.000781\n195\t0.000426\n203\t0.000284\n209\t0.00355\n212\t0.000284\n214\t0.000497\n219\t0.000213\n231\t0.000142\n233\t0.000142\n234\t0.000781\n246\t7.1E-05\n249\t0.00284\n250\t0.00142\n251\t0.000355\n257\t0.000639\n263\t0.000639\n266\t0.000213\n270\t0.000142\n283\t0.000284\n295\t0.000568\n297\t0.000355\n314\t0.000213\n315\t0.000142\n321\t0.000426\n327\t0.001207\n329\t0.000994\n342\t0.001633\n348\t0.000355\n380\t0.000142\n390\t0.000497\n398\t0.000213\n401\t0.006674\n402\t0.001775\n403\t0.000923\n427\t0.00071\n455\t0.000213\n468\t0.000355\n474\t0.00071\n495\t0.000213\n496\t7.1E-05\n497\t0.000355\n500\t0.000497\n```",
+   "install": [
+    "-q -e .",
+    "-q pytest testfixtures matplotlib lxml pillow networkx numba pickydict pyteomics requests sparsestack tqdm rdkit pyyaml deprecated pubchempy pynndescent"
+   ]
+  },
+  {
+   "repo": "stanfordnlp/dspy",
+   "license": "MIT",
+   "instance_id": "stanfordnlp__dspy-8235",
+   "commit": "ed3736e95a2b0f5c9760e7dc21d5efee067e0de4",
+   "created": "2025-05-17",
+   "issue": "[Bug] Google Models do not stream chunks using StreamListener\n### What happened?\n\nStreaming individual chunks doesn't work for several if not all Google models including Flash 2.0, 2.5, and Gemma 3. I also couldn't get Grok 3 mini to do it either, but that may be because it was a thinking model? Not sure.\n\nI debugged the problem and the root cause is because of the way chunks are tokenized and transmitted.\n\nHere's how they look like for Google models. Assume each line is a chunk:\n\n```\n[\n[ ## sum\nmary ## ]]\\nOnce upon a\n```\n\nSo you'll see that it doesn't cleanly start with `[[` nor does it end cleanly with `]]\\n`.\n\nI tried a variety of other models and most of them work with the current implementation: Mistral Small 3.1 24b, Llama 4 Scout, and Llama 3.3.\n\n### Steps to reproduce\n\nUse any Google model in openrouter\n\n```python\ndspy.LM(model=\"openrouter/google/gemma-3-12b-it\", cache=False)\n```\n\nSet up streaming with a `StreamListener`.\n\n```python\nstreaming_summary = streamify(\n        Summary,\n        stream_listeners=[StreamListener(signature_field_name=\"summary\")]\n    )\n```\n\n```python\nstream = streaming_summary(article=article)\n        async for chunk in stream:\n            if isinstance(chunk, StreamResponse):\n                output += chunk.chunk\n                print(chunk.chunk, end=\"\", flush=True)\n```\n\n#### Full Example\n\n```python\nimport os\nimport dspy\nfrom dotenv import load_dotenv\nimport asyncio\nfrom dspy.streaming import streamify, StreamListener, StreamResponse\n\n# Load environment variables from .env file\nload_dotenv()\n\n# Configure DSPy to use OpenRouter\nopenrouter_api_key = os.getenv(\"OPENROUTER_API_KEY\")\nif openrouter_api_key:\n    # Use OpenRouter if API key is available\n    lm = dspy.LM(model=\"openrouter/google/gemma-3-12b-it\", cache=False) # doesnt work\nelse:\n    # Fallback to local model\n    print(\"OpenRouter API key not found. Using local model.\")\n    lm = dspy.LM('ollama_chat/gemma3:12b-it-qat', api_base='http://localhost:11434', api_key='')\n\n# Set the language model\ndspy.settings.configure(lm=lm, adapter=dspy.JSONAdapter())\n\n# --- Article Summarizer Implementation ---\n\nclass ArticleSummarizerSignature(dspy.Signature):\n    \"\"\"\n    You are an expert summarizer. Your task is to create a concise, informative summary of the provided article.\n    \n    The summary should:\n    1. Capture the main points and key information\n    2. Maintain the original meaning and intent\n    3. Be significantly shorter than the original text\n    4. Be written in clear, professional language\n    5. Include the most important facts, findings, or arguments\n    \n    Article to summarize:\n    {article_text}\n    \n    ---\n    Summary:\n    \"\"\"\n    article_text: str = dspy.InputField(desc=\"The full text of the article to be summarized.\")\n    summary: str = dspy.OutputField(desc=\"A one sentence summary of the article that captures the main points.\")\n\nclass ArticleSummarizer(dspy.Module):\n    def __init__(self):\n        super().__init__()\n        self.summarizer = dspy.Predict(ArticleSummarizerSignature)\n    \n    def forward(self, article: str):\n        prediction = self.summarizer(\n            article_text=article\n        )\n        return prediction\n\n\nif __name__ == \"__main__\":\n    summarizer = ArticleSummarizer()\n    # Stream only the 'summary' output field\n    streaming_summarizer = streamify(\n        summarizer,\n        stream_listeners=[StreamListener(signature_field_name=\"summary\")],\n        include_final_prediction_in_output_stream=False\n    )\n\n    async def main():\n        print(\"\\nArticle Summarizer (Streaming)\\n----------------------\")\n        \n        article = \"\"\"\n        Jack Clark, cofounder of Anthropic, predicts the rise of “manager nerds” as AI agents increasingly take over tasks traditionally done by humans. Speaking on the “Conversations With Tyler” podcast, Clark explained that future managers will orchestrate fleets of AI agents rather than direct people, potentially making small teams extremely powerful. He noted startups are already operating effectively with fewer employees due to AI coding agents. Industry leaders, including Meta CEO Mark Zuckerberg and Y Combinator CEO Garry Tan, echoed this sentiment, highlighting how AI enables lean, highly skilled teams to reach significant revenue milestones. Krieger, Instagram cofounder and Anthropic’s chief product officer, suggested developers will shift from writing code to managing and reviewing AI-generated content. However, experts caution that overreliance on AI carries risks, such as hallucinations from large language models and difficulties scaling or debugging AI-generated code. Anthropic positions itself as a testbed for adapting to AI-driven workplace changes, emphasizing AI’s role in collaboration rather than replacement.\n        \"\"\"\n        \n        if not article.strip():\n            print(\"No article provided. Exiting.\")\n            return\n            \n        print(\"\\nStreaming generated summary...\\n\")\n        output = \"\"\n        stream = streaming_summarizer(article=article)\n        async for chunk in stream:\n            if isinstance(chunk, StreamResponse):\n                output += chunk.chunk\n                print(chunk.chunk, end=\"\", flush=True)\n            elif isinstance(chunk, dspy.Prediction):\n                print(chunk.summary, end=\"\", flush=True)\n        print(\"\\n\\n[Streaming complete]\")\n\n    asyncio.run(main())\n\n```\n\n### DSPy version\n\n2.6.23",
+   "install": [
+    "-q -e \".[dev,test_extras]\"",
+    "-q pytest pytest-mock pytest-asyncio"
+   ]
+  },
+  {
+   "repo": "kubernetes-client/python",
+   "license": "Apache-2.0",
+   "instance_id": "kubernetes-client__python-2100",
+   "commit": "76ec6f5ce5572f66d82717e296480dc42584f0b7",
+   "created": "2023-08-07",
+   "issue": "Crash when streaming event with non-UTF-8 data\n**What happened (please include outputs or screenshots)**:\n```\n72 [00000]   File \"/root/.pyenv/versions/3.10.11/lib/python3.10/site-packages/kubernetes/watch/watch.py\", line 165, in stream\n72 [00000]     for line in iter_resp_lines(resp):\n72 [00000]   File \"/root/.pyenv/versions/3.10.11/lib/python3.10/site-packages/kubernetes/watch/watch.py\", line 58, in iter_resp_lines\n72 [00000]     seg = seg.decode('utf8')\n72 [00000] UnicodeDecodeError: 'utf-8' codec can't decode bytes in position 2046-2047: unexpected end of data\n```\n\n**What you expected to happen**:\nIf there's invalid data in an event, it should at least be _possible_ to discard that data or event and continue. I'm not sure what the default behavior should be; it's possible that something which is currently `str` should be `bytes`, or that we should use the unicode replacement character �, or something else.\n\n**How to reproduce it (as minimally and precisely as possible)**:\nI'm afraid I don't currently have a minimal reproducer with real Kubernetes but it should be possible to reproduce with a test by adding a `bytes` object with invalid UTF-8 to https://github.com/kubernetes-client/python/blob/dbe83efe0a631a591a0a5a3fc883ef0e646a293a/kubernetes/watch/watch_test.py#L38-L39\n\n**Anything else we need to know?**:\nI suspect this is the same issue as https://github.com/kubernetes-client/python-base/issues/245\n\n**Environment**:\n- Kubernetes version (`kubectl version`): 1.23\n- OS (e.g., MacOS 10.13.6): Linux\n- Python version (`python --version`): 3.10.10\n- Python client version (`pip list | grep kubernetes`): 26.1.0\n",
+   "install": [
+    "-q -r requirements.txt",
+    "-q -r test-requirements.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "python-control/python-control",
+   "license": "BSD-3-Clause",
+   "instance_id": "python-control__python-control-1145",
+   "commit": "dc7d71bd1a2d143f10fa8fe91d31292bdf8f5113",
+   "created": "2025-04-17",
+   "issue": "Nyquist plot uses incorrect subplot axes\n```python3\nimport control as ctl\nimport matplotlib.pyplot as plt\nP = ctl.tf([1], [2, 1])\n\nfig, ax = plt.subplots(2,2)\nctl.nyquist_plot(P, ax=ax[1,0])\nplt.show()\n```\n\nThe nyquist plot always shows up in the botom right corner, no matter what index into `ax` I use.\n\nWhen I replace the nyquist with step, it shows up at the correct position (bottom left in this case):\n```python3\nfig, ax = plt.subplots(2,2)\nctl.step_response(P).plot(ax=ax[1,0])\nplt.show()\n```\n\nVersion: control==0.10.1",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "MartinThoma/flake8-simplify",
+   "license": "MIT",
+   "instance_id": "martinthoma__flake8-simplify-112",
+   "commit": "57b97a8668e7cded83601729660f4fbc5ddba5d8",
+   "created": "2022-03-13",
+   "issue": "[Adjust Rule] SIM102: 'if __name__ == \"__main__\"' does not count\n## Desired change\n\n* **Rule(s)**: SIM102\n* **Adjustment**: Ignore `if __name__ == \"__main__\"`\n\n## Explanation\n\nthe check `if __name__ == \"__main__\"` is special. People recognize it as a special part of a script. Although one can combine things, I think it's better not to do it.\n\n## Example\n\nThe following should not trigger SIM102\n\n```python\nif __name__ == \"__main__\":\n    if foo(): ...\n```\n",
+   "install": [
+    "-q -r requirements/dev.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "relekang/python-semantic-release",
+   "license": "MIT",
+   "instance_id": "relekang__python-semantic-release-359",
+   "commit": "2111d1e81d3f6210ad00289a788ede199a17ee33",
+   "created": "2021-07-28",
+   "issue": "Gitlab issue references in commits can be rendered as merge-requests\n## The problem\n\nIf a commit message such as:-\n\n```\nfix: Check if issue integration works (#3)\n```\n\nwhere `#3` links to an issue - as per https://docs.gitlab.com/ee/user/markdown.html#gitlab-specific-references - and shows as an issue link when viewed on gitlab.\n\nThis is rendered in the changelog (with added newlines) as:-\n\n```markdown\n* Check if issue integration works \n  ([#3](https://gitlab.local/fred/project/-/merge_requests/3)) \n  ([`c3f8abd`](https://gitlab.local/fred/project/-/commit/c3f8abd9acaff597e6eae67c61e218556078b8cd))\n```\n\nWhich links to `merge-request 3` - which would be `!3` as a gitlab link.\n\n## Expected behavior\n\nThe changelog render should be:-\n\n```markdown\n* Check if issue integration works \n  ([#3](https://gitlab.local/fred/project/-/issues/3)) \n  ([`c3f8abd`](https://gitlab.local/fred/project/-/commit/c3f8abd9acaff597e6eae67c61e218556078b8cd))\n```\n\nHowever I see that `#3` can be either a github (not gitlab) issue or PR.  Helpful!\n\n## Additional context\n\nThe other Changelog enhancements that are in the queue might well fix this in passing...\n\nThe specific problem is in https://github.com/relekang/python-semantic-release/blob/2111d1e81d3f6210ad00289a788ede199a17ee33/semantic_release/changelog/changelog.py#L19-L23",
+   "install": [
+    "-q -e \".[test]\"",
+    "-q pytest --upgrade"
+   ]
+  },
+  {
+   "repo": "dwavesystems/dwave-system",
+   "license": "Apache-2.0",
+   "instance_id": "dwavesystems__dwave-system-582",
+   "commit": "f07c5df5a926f4b999f986811c972e0610d04ec2",
+   "created": "2025-06-20",
+   "issue": "`FixedEmbeddingComposite` is inefficient for subgraph embeddings\nWhen \"embedding\" is a one-to-one map between source and target nodes (i.e. source graph is a subgraph of the target graph), use of `FixedEmbeddingComposite` is inefficient (slow) due to:\n- chain strength calculation during embedding (e.g. `uniform_torque_compensation()` calculated on source BQM)\n- slow source BQM iteration and embedded BQM generation, while simple variable relabeling suffices\n- during unembedding, chain breaks are resolved\n\nPossible improvement would be to short-circuit embedding/unembedding for subgraphs.\n\nInitially raised in https://github.com/dwavesystems/dwave-pytorch-plugin/issues/11.\n\nSee also #580.",
+   "install": [
+    "-q -r requirements.txt -r tests/requirements.txt",
+    "-q -e .",
+    "-q pytest"
+   ]
+  },
+  {
+   "repo": "scikit-build/scikit-build-core",
+   "license": "Apache-2.0",
+   "instance_id": "scikit-build__scikit-build-core-712",
+   "commit": "68fc7519a353aab5e85f68ecdb5b0bceb7d2ee1d",
+   "created": "2024-04-18",
+   "issue": "Boolean fields in `config_settings` cause traceback if passed booleans\nAccording to [the documentation](https://scikit-build-core.readthedocs.io/en/latest/configuration.html), `cmake.verbose` and `install.strip` are of *boolean* type. However, if I pass an actual boolean value rather than a string, I get a traceback:\n\n```pytb\n$ pip install -q gpep517 'scikit-build-core[pyproject]'\n$ python -m gpep517 build-wheel --config-json '{\"install.strip\": false}' --output-fd 1 --wheel-dir dist\n2024-04-16 17:11:46,348 gpep517 INFO Building wheel via backend scikit_build_core.build\n  + Exception Group Traceback (most recent call last):\n  |   File \"<frozen runpy>\", line 198, in _run_module_as_main\n  |   File \"<frozen runpy>\", line 88, in _run_code\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/gpep517/__main__.py\", line 429, in <module>\n  |     sys.exit(main())\n  |              ^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/gpep517/__main__.py\", line 425, in main\n  |     return func(args)\n  |            ^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/gpep517/__main__.py\", line 215, in build_wheel\n  |     print(build_wheel_impl(args, args.wheel_dir), file=out)\n  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/gpep517/__main__.py\", line 207, in build_wheel_impl\n  |     wheel_name = backend.build_wheel(str(wheel_dir), args.config_json)\n  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/build/__init__.py\", line 31, in build_wheel\n  |     return _build_wheel_impl(\n  |            ^^^^^^^^^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/build/wheel.py\", line 136, in _build_wheel_impl\n  |     settings_reader = SettingsReader(pyproject, config_settings or {}, state=state)\n  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/skbuild_read_settings.py\", line 253, in __init__\n  |     self.settings = self.sources.convert_target(ScikitBuildSettings)\n  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 581, in convert_target\n  |     raise ExceptionGroup(msg, errors)\n  | ExceptionGroup: Failed converting tool.scikit-build (1 sub-exception)\n  +-+---------------- 1 ----------------\n    | Exception Group Traceback (most recent call last):\n    |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 535, in convert_target\n    |     prep[field.name] = self.convert_target(\n    |                        ^^^^^^^^^^^^^^^^^^^^\n    |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 581, in convert_target\n    |     raise ExceptionGroup(msg, errors)\n    | ExceptionGroup: Failed converting tool.scikit-build.install (1 sub-exception)\n    | Field: tool.scikit-build.install\n    +-+---------------- 1 ----------------\n      | Traceback (most recent call last):\n      |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 550, in convert_target\n      |     tmp = source.convert(simple, field.type)\n      |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n      |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 386, in convert\n      |     return _process_bool(item)\n      |            ^^^^^^^^^^^^^^^^^^^\n      |   File \"/tmp/pyzmq/.venv/lib/python3.11/site-packages/scikit_build_core/settings/sources.py\", line 76, in _process_bool\n      |     return value.strip().lower() not in {\"0\", \"false\", \"off\", \"no\", \"\"}\n      |            ^^^^^^^^^^^\n      | AttributeError: 'bool' object has no attribute 'strip'\n      | Field tool.scikit-build.install.strip\n      +------------------------------------\n```",
+   "install": [
+    "-q -e .[test,test-meta,test-numpy,test-schema,test-hatchling]",
+    "-q cmake ninja"
+   ]
+  },
+  {
+   "repo": "jazzband/tablib",
+   "license": "MIT",
+   "instance_id": "jazzband__tablib-555",
+   "commit": "f3ef2e94b40478521b646b58a25dd1b3c5b300f1",
+   "created": "2023-07-02",
+   "issue": "HTML input\nI have an application that needs to import HTML tables, and already uses Tablib for some other data formats. I noticed that Tablib supports HTML tables as an output format only. (https://github.com/kennethreitz/tablib/blob/master/tablib/formats/_html.py)\n\nIs there any interest in adding HTML as an input format?\n\nIf this were implemented with an HTML parsing library such as BeautifulSoup, would a copy of that library have to be added to tablib/packages?\n",
+   "install": [
+    "-q -e .",
+    "-q -r tests/requirements.txt",
+    "-q --only-binary :all: pandas"
+   ]
+  },
+  {
+   "repo": "omni-us/jsonargparse",
+   "license": "MIT",
+   "instance_id": "omni-us__jsonargparse-530",
+   "commit": "89577a3649db9decf353d9dadd8d5a5a27f18b8f",
+   "created": "2024-06-18",
+   "issue": "`CLI` fails to instantiate a Pydantic object if it has `typing.Optional` annotation\n<!-- If you like this project, please ⭐ star it https://github.com/omni-us/jsonargparse/ -->\n\n## 🐛 Bug report\n\n`CLI` fails to instantiate a Pydantic object if it has `typing.Optional` annotation.\n\n### To reproduce\n\nIn `main.py`:\n\n```Python\nimport typing as tp\n\nimport pydantic\nfrom jsonargparse import CLI\n\n\nclass A(pydantic.BaseModel):\n    value: int\n\n\nclass B:\n\n    def __init__(self, a: tp.Optional[A] = None) -> None:\n        self.a = a\n\n\ndef main(b: B) -> None:\n    print(b)\n\n\nif __name__ == \"__main__\":\n    CLI(main)\n```\n\nIn `config.yaml`:\n\n```Yaml\nb:\n  class_path: __main__.B\n  init_args:\n    a:\n      value: 1\n```\n\nIn terminal:\n\n`python -m main --config config.yaml`\n\nGives error:\n\n```\nerror: Validation failed: Parser key \"b\":\n  Problem with given class_path '__main__.B':\n    Parser key \"a\":\n      Does not validate against any of the Union subtypes\n      Subtypes: (<class '__main__.A'>, <class 'NoneType'>)\n      Errors:\n        - __pydantic_private__\n        - Expected a <class 'NoneType'>\n      Given value type: <class 'jsonargparse._namespace.Namespace'>\n      Given value: Namespace(value=1)\n```\n\nIf I use this signature:\n\n```Python\ndef __init__(self, a: A) -> None:\n        self.a = a\n```\n\nEverything works as expected.\n\n### Expected behavior\n\nThe above code should run without errors.\n\n### Environment\n\n\n\n- jsonargparse version (e.g., 4.8.0): 4.29.0\n- Python version (e.g., 3.9): 3.9.19\n- How jsonargparse was installed (e.g. `pip install jsonargparse[all]`): `pip install jsonargparse[all]`\n- OS (e.g., Linux): macOS\n",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "SebRut/pygrocy",
+   "license": "MIT",
+   "instance_id": "sebrut__pygrocy-120",
+   "commit": "8e0a60389c575ec8a371ac48c1c3796f6c89d57d",
+   "created": "2020-08-16",
+   "issue": "Task without due date gives error\nAdd a check for due date before parsing\n\n```\nTraceback (most recent call last):\n  File \"/config/custom_components/grocy/__init__.py\", line 268, in async_update_tasks\n    ] = await self.hass.async_add_executor_job(self.client.tasks)\n  File \"/usr/local/lib/python3.8/concurrent/futures/thread.py\", line 57, in run\n    result = self.fn(*self.args, **self.kwargs)\n  File \"/usr/local/lib/python3.8/site-packages/pygrocy/grocy.py\", line 591, in tasks\n    raw_tasks = self._api_client.get_tasks()\n  File \"/usr/local/lib/python3.8/site-packages/pygrocy/grocy_api_client.py\", line 649, in get_tasks\n    return [TaskResponse(data) for data in parsed_json]\n  File \"/usr/local/lib/python3.8/site-packages/pygrocy/grocy_api_client.py\", line 649, in <listcomp>\n    return [TaskResponse(data) for data in parsed_json]\n  File \"/usr/local/lib/python3.8/site-packages/pygrocy/grocy_api_client.py\", line 458, in __init__\n    self.due_date = parse_date(parsed_json.get(\"due_date\"))\n  File \"/usr/local/lib/python3.8/site-packages/pygrocy/utils.py\", line 10, in parse_date\n    return iso8601.parse_date(input_value)\n  File \"/usr/local/lib/python3.8/site-packages/iso8601/iso8601.py\", line 195, in parse_date\n    raise ParseError(\"Unable to parse date string %r\" % datestring)\niso8601.iso8601.ParseError: Unable to parse date string ''\n```",
+   "install": [
+    "-q -e .",
+    "-q -r requirements-dev.txt"
+   ]
+  },
+  {
+   "repo": "fatiando/harmonica",
+   "license": "BSD-3-Clause",
+   "instance_id": "fatiando__harmonica-487",
+   "commit": "f39674ffde3539ca5e04710935c857fc2cfb716d",
+   "created": "2024-04-02",
+   "issue": "Better default for window_size in EquivalentSourcesGB\n**Description of the desired feature:**\n<!--\nAdd as much detail as you can in your description below. If possible, include an\nexample of how you would like to use this feature (even better if it's a code\nexample).\n-->\n\nThe `window_size` in gradient-boosted equivalent sources currently defaults to 5 km. This would completely break for problems that have very large or very small areas. We used because we needed a default but this is not ideal.\n\nA better default would be to estimate a square window where there will be about 5k data points on average. 5k data can fit on most computers RAM so it seems like a sensible default. Being conservative here means that we won't get memory errors from numpy in the majority of cases. In this case, the default would be `window_size=None` and in `.fit` we estimate a default value with:\n\n```python\nif self.window_size is None:\n    area = (self.region_[1] - self.region_[0]) * (self.region_[3] - self.region_[2])\n    ndata = data.size\n    points_per_m2 = ndata / area\n    window_area = 5e3 / points_per_m2\n    self.window_size_ = np.sqrt(window_area)\nelse:\n    self.window_size_ = self.window_size\n```\n\nAnd we use `self.window_size_` internally.\n\nAs with #424, I also think this is OK to break compatibility without going through the hassle of warning/deprecation. But will do it if others think it's needed.\n\n\n**Are you willing to help implement and maintain this feature?** \n<!--\nEvery feature we add is code that we will have to maintain and keep updated.\nPlease let us know if you're willing to help maintain this feature in the future.\n-->\nYes, but happy to let others do it since my time is limited.",
+   "install": [
+    "-q numpy pandas numba scipy scikit-learn verde xarray xrft choclo pytest pytest-cov boule",
+    "-q --no-deps -e ."
+   ]
+  },
+  {
+   "repo": "GoogleCloudPlatform/functions-framework-python",
+   "license": "Apache-2.0",
+   "instance_id": "googlecloudplatform__functions-framework-python-214",
+   "commit": "31907158995a1cda7d735291779fc029fea23c11",
+   "created": "2022-12-21",
+   "issue": "functions-framework --debug exits if you save with a syntax error\nSteps to reproduce:\n\n* Start things up normally\n```\nfunctions-framework \\\n    --source=cloud_function/main.py \\\n    --target=hello_get \\\n    --host=localhost \\\n    --port=18000 \\\n    --debug\n```\n<details><summary>This starts up as expected:</summary>\n```\n * Serving Flask app 'hello_get' (lazy loading)\n * Environment: production\n   WARNING: This is a development server. Do not use it in a production deployment.\n   Use a production WSGI server instead.\n * Debug mode: on\nWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.\n * Running on http://localhost:18000\nPress CTRL+C to quit\n * Restarting with watchdog (fsevents)\n * Debugger is active!\n * Debugger PIN: 104-682-644\n```\n</details>\n\nMake a change that introduces a syntax error, and you get:\n```\n * Detected change in '/Users/david/src/opvia/app/scripts_v3/cloud_function/main.py', reloading\n * Restarting with watchdog (fsevents)\nTraceback (most recent call last):\n  File \"/Users/david/src/opvia/app/.venv/bin/functions-framework\", line 8, in <module>\n    sys.exit(_cli())\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/click/core.py\", line 1130, in __call__\n    return self.main(*args, **kwargs)\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/click/core.py\", line 1055, in main\n    rv = self.invoke(ctx)\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/click/core.py\", line 1404, in invoke\n    return ctx.invoke(self.callback, **ctx.params)\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/click/core.py\", line 760, in invoke\n    return __callback(*args, **kwargs)\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/functions_framework/_cli.py\", line 37, in _cli\n    app = create_app(target, source, signature_type)\n  File \"/Users/david/src/opvia/app/.venv/lib/python3.10/site-packages/functions_framework/__init__.py\", line 289, in create_app\n    spec.loader.exec_module(source_module)\n  File \"<frozen importlib._bootstrap_external>\", line 879, in exec_module\n  File \"<frozen importlib._bootstrap_external>\", line 1017, in get_code\n  File \"<frozen importlib._bootstrap_external>\", line 947, in source_to_code\n  File \"<frozen importlib._bootstrap>\", line 241, in _call_with_frames_removed\n  File \"/Users/david/src/opvia/app/scripts_v3/cloud_function/main.py\", line 11\n    ///\n    ^^\nSyntaxError: invalid syntax\n```\n\nand the process exits\n\nPotential solution:\n\nApparently this used to be an issue in Flask, but isn't anymore (see https://stackoverflow.com/a/68445450 ). I did some digging to work out how they fixed it, and I think I have a solution:\n\nI think that functions-framework basically needs to do something like this:\n\nhttps://github.com/pallets/flask/pull/4718/files#diff-fed8939d1905b99bba605ad91e9ccdf5ede6223e03ccbc3f0121853035051e62R935-R950\n\nin functions_framework/init.py\", line 289, in create_app where it does:\n```python\n    with _app.app_context():\n        spec.loader.exec_module(source_module)\n```\n* catch the error\n* check werkzeug.serving.is_running_from_reloader().\n  * if true, print the error and create a dummy app that explodes when called\n  * else re-raise the error\n",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov pytest-integration docker pretend"
+   ]
+  },
+  {
+   "repo": "conan-io/conan",
+   "license": "MIT",
+   "instance_id": "conan-io__conan-18444",
+   "commit": "5ca0501f378058c69a7e80673dd83ec3d1b11e75",
+   "created": "2025-06-10",
+   "issue": "[bug] git remote parsing fails in treeless clones\n### Describe the bug\n\nWhen the local repository was cloned \"treeless\", then newer versions of git (tested with 2.43.0) add another token to the output of \"git remote -v\" that is then wrongly parsed in [conan/tools/scm/git.py#get_remote_url()](https://github.com/conan-io/conan/blob/8e0bca03824d7960a1668e65d274154347d93cde/conan/tools/scm/git.py#L72C9-L93)\nbecause that code assumes that there are only three tokens in the output, not four.\nAs a result, the URL that is parsed from the output and \"captured\" via the `scm` attribute (for Conan 1.x) or presumably also `Git.coordinates_to_conandata()` (though I didn't test this) is invalid, because it contains the ` (fetch)` part of the output:\n```\n... Repo origin deduced by 'auto': https://github.com/google/googletest.git (fetch)\n```\n\nThe use of treeless clones is quite common in CI systems, because it offers quick cloning that still allows branch and history inspection (unlike shallow clones).\n\nTested with conan 1.66.0, but the offending code seems equivalent in latest `develop2`.\n(Apologies for only testing with 1.x but that's what I'm currently stuck with.)\n\n\nA quick fix would be to change the `rsplit` into `split` in https://github.com/conan-io/conan/blob/develop2/conan/tools/scm/git.py, i.e.:\n```\n--- i/conan/tools/scm/git.py\n+++ w/conan/tools/scm/git.py\n@@ -87,7 +87,7 @@ class Git:\n         for r in remotes.splitlines():\n             name, url = r.split(maxsplit=1)\n             if name == remote:\n-                url, _ = url.rsplit(None, 1)\n+                url, _ = url.split(None, 1)\n                 if os.path.exists(url):  # Windows local directory\n                     url = url.replace(\"\\\\\", \"/\")\n                 return url\n```\n\n\n### How to reproduce it\n\n```\n$ git --version\ngit version 2.43.0\n$ git clone -q --filter=tree:0 --branch main https://github.com/google/googletest.git\n$ git remote -v\norigin  ssh://git@devstack.vwgroup.com:7999/e3swcdep/googletest.git (fetch) [tree:0]\norigin  ssh://git@devstack.vwgroup.com:7999/e3swcdep/googletest.git (push)\n```\n",
+   "install": [
+    "-e . --quiet",
+    "-r conans/requirements_dev.txt --quiet",
+    "-r conans/requirements.txt --quiet"
+   ]
+  },
+  {
+   "repo": "pvlib/pvanalytics",
+   "license": "MIT",
+   "instance_id": "pvlib__pvanalytics-214",
+   "commit": "2c6a7afc3b53999b1f074c9f7f4a58a4738a95a9",
+   "created": "2024-10-09",
+   "issue": "Values outside QC test domain are incorrectly flagged as in error\nI've found that the QC checks in pvanalytics flag values outside the testing domain as erroneously, which I strongly believe is against the purpose of the testing domain.\n\nAs an example, the [BSRN comparison and diffuse ratio tests](https://epic.awi.de/30083/1/BSRN_recommended_QC_tests_V2.pdf) are stated to only be performed for GHI>50 W/m^2. The reason for this threshold is that the uncertainty at lower irradiance is too high to perform the test reliably. **This is NOT saying that values lower than 50 W/m^2 should be flagged.**\n\nIf values lower than 50 W/m^2 should be flagged, it certainly does not make sense for the BSRN lower limits on the individual components to be -4 W/m^2. For example, the below data point which matches the closure equation perfectly (i.e., GHI = DHI+DNI*cos(Z)) is flagged as erroneously because it's below 50 W/m^2.\n\n        qcrad_consistency_flag = check_irradiance_consistency_qcrad(\n            solar_zenith=pd.Series(80),\n            ghi=40,\n            dhi=40,\n            dni=0)\n\nI have a series of QC checks that I would like to add, but this issue is a blocker for now.\n\nThis issue is related to https://github.com/pvlib/pvanalytics/issues/188#issuecomment-1481728592 and https://github.com/pvlib/pvanalytics/pull/167#issuecomment-1373484368",
+   "install": [
+    "-q -e .[test,optional]"
+   ]
+  },
+  {
+   "repo": "executablebooks/MyST-Parser",
+   "license": "MIT",
+   "instance_id": "executablebooks__myst-parser-925",
+   "commit": "446febadcaec172144e31927e935ee34bfdca4e2",
+   "created": "2024-04-28",
+   "issue": "For v3.0.1: indented directive options no longer recognised\n### What version of `myst-parser` are you using?\n\n3.0.0\n\n### What version dependencies are you using?\n\n<details>\n\n```Package                       Version\n----------------------------- -----------\nablog                         0.11.8\naccessible-pygments           0.0.4\nalabaster                     0.7.16\nattrs                         23.2.0\nBabel                         2.14.0\nbcrypt                        4.1.2\nbeautifulsoup4                4.12.3\nbleach                        6.1.0\ncertifi                       2024.2.2\ncffi                          1.16.0\ncharset-normalizer            3.3.2\ncolorama                      0.4.6\ncryptography                  42.0.5\ndefusedxml                    0.7.1\ndocutils                      0.20.1\nfancylog                      0.3.0\nfastjsonschema                2.19.1\nfeedgen                       1.0.0\nidna                          3.7\nimagesize                     1.4.1\ninvoke                        2.2.0\nJinja2                        3.1.3\njsonschema                    4.21.1\njsonschema-specifications     2023.12.1\njupyter_client                8.6.1\njupyter_core                  5.7.2\njupyterlab_pygments           0.3.0\nlinkify-it-py                 2.0.3\nlxml                          5.2.1\nmarkdown-it-py                3.0.0\nMarkupSafe                    2.1.5\nmdit-py-plugins               0.4.0\nmdurl                         0.1.2\nmistune                       3.0.2\nmyst-parser                   2.0.0\nnbclient                      0.10.0\nnbconvert                     7.16.3\nnbformat                      5.10.4\nnbsphinx                      0.9.3\nnumpydoc                      1.7.0\npackaging                     24.0\npandocfilters                 1.5.1\nparamiko                      3.4.0\npip                           23.3.1\nplatformdirs                  4.2.1\npycparser                     2.22\npydata-sphinx-theme           0.15.2\nPygments                      2.17.2\nPyNaCl                        1.5.0\npython-dateutil               2.9.0.post0\npywin32                       306\nPyYAML                        6.0.1\npyzmq                         26.0.2\nreferencing                   0.35.0\nrequests                      2.31.0\nrich                          13.7.1\nrpds-py                       0.18.0\nsetuptools                    68.2.2\nsetuptools-scm                8.0.4\nsimplejson                    3.19.2\nsix                           1.16.0\nsnowballstemmer               2.2.0\nsoupsieve                     2.5\nSphinx                        7.1.2\nsphinx-argparse               0.4.0\nsphinx-autodoc-typehints      2.0.1\nsphinx_design                 0.5.0\nsphinx-sitemap                2.5.1\nsphinxcontrib-applehelp       1.0.8\nsphinxcontrib-devhelp         1.0.6\nsphinxcontrib-htmlhelp        2.0.5\nsphinxcontrib-jsmath          1.0.1\nsphinxcontrib-qthelp          1.0.7\nsphinxcontrib-serializinghtml 1.1.10\ntabulate                      0.9.0\ntinycss2                      1.3.0\ntomli                         2.0.1\ntornado                       6.4\ntraitlets                     5.14.3\ntyping_extensions             4.11.0\nuc-micro-py                   1.0.3\nurllib3                       2.2.1\nwatchdog                      4.0.0\nwebencodings                  0.5.1\nwheel                         0.41.2\n```\n</details>\n\n### What operating system are you using?\n\nWindows\n\n### Describe the Bug\n\nIn version 2.0.0 I have the images with content (I use backticks in the real version but use `:::` here for formatting reasons), e.g.:\n\n```\n:::{image} /_static/blog_images/neuroblueprint/NeuroBlueprint_project_tree_dark.png\n   :align: center\n   :class: only-dark\n   :width: 650px\n:::\n```\n\n```\n:::{image} /_static/blog_images/neuroblueprint/NeuroBlueprint_project_tree_light.png\n   :align: center\n   :class: only-light\n   :width: 650px\n:::\n```\n\nbut the content is not respected (e.g. image size) and the warning reads:\n\n```\n16: WARNING: 'image': Has content, but none permitted [myst.directive_parse]\n```\n\nI checked the changelog and couldnt see anything immediately relevant so listed as bug, but maybe this is a new feature I am misunderstanding.\n\n\n\n### Expected Behavior\n\nImage formats with content as directed .\n\n### To Reproduce\n\nI believe building with any image content should show the error.",
+   "install": [
+    "-q -e \".[testing]\""
+   ]
+  },
+  {
+   "repo": "CS-SI/eodag",
+   "license": "Apache-2.0",
+   "instance_id": "cs-si__eodag-616",
+   "commit": "4a0d68987de913040e0ba16f9fe1d00cd10fe6e5",
+   "created": "2023-01-24",
+   "issue": "onda search optimize with expand=Metadata\nAvoid per-product metadata query using https://catalogue.onda-dias.eu/dias-catalogue/Products?$expand=Metadata link documented in \nhttps://www.onda-dias.eu/cms/knowledge-base/odata-querying-products-showing-all-metadata-together-with-their-properties/.\n\nUse a new `ODataV4Search` plugin configuration option, `per_product_metadata_query` (bool) to specify that per-product metadata query is no more needed.\n\nSee also https://github.com/CS-SI/eodag/issues/606#issuecomment-1399962814",
+   "install": [
+    "-q -e .[dev]"
+   ]
+  },
+  {
+   "repo": "joke2k/django-environ",
+   "license": "MIT",
+   "instance_id": "joke2k__django-environ-514",
+   "commit": "a1113e41f134d3a5b2b6f98c81539f07da2269a7",
+   "created": "2023-12-15",
+   "issue": "Add support for channels configuration\nWould be great to have support for [channel layer configuration](https://channels.readthedocs.io/en/latest/topics/channel_layers.html?highlight=configuration#configuration) in `django-environ` :smirk: The in-memory channel layer config is pretty simple. The [channel_redis config](https://github.com/django/channels_redis/#usage) one is more interesting.",
+   "install": [
+    "-q -e .[testing]"
+   ]
+  },
+  {
+   "repo": "niconoe/pyinaturalist",
+   "license": "MIT",
+   "instance_id": "niconoe__pyinaturalist-72",
+   "commit": "3cd4a4f40a62aa28e19d3fdcd58bdc2bf7def373",
+   "created": "2020-11-05",
+   "issue": "Add support for providing credentials via environment variables\nAs an alternative to passing user credentials as arguments to `rest_api.get_access_token()`, it would be useful to also have the option of providing these via shell environment variables, for example:\n```\nexport INAT_USERNAME=\"\"\nexport INAT_PASSWORD=\"\"\nexport INAT_APP_ID=\"\"\nexport INAT_APP_SECRET=\"\"\n```\n\nThis is a pretty common pattern in other applications (for example, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-envvars.html)), since environment variables offer a bit more flexibility. For example, creds can be stored in the system keychain or other secure format and then loaded with something like `export INAT_PASSWORD=$(secret-tool lookup ...)`.\n\nThere is also the python [keyring](https://github.com/jaraco/keyring) package that provides convenient integration with the system keyring, but that could be a separate issue (EDIT: created #69 for this).\n\nIf both function arguments and environment variables were to be specified, function arguments would take precedence.",
+   "install": [
+    "-e . -q",
+    "-q pytest pytest-sugar pytest-xdist requests-mock pytest-asyncio pytest-cov"
+   ]
+  },
+  {
+   "repo": "pysmt/pysmt",
+   "license": "Apache-2.0",
+   "instance_id": "pysmt__pysmt-812",
+   "commit": "bbfe2c5b3a903303520f7677fe0859467fd827e9",
+   "created": "2025-05-23",
+   "issue": "`SmtLibParser` fails to parse annotations without associated values\nWhen parsing annotations, the parser always tries to read an associated value:\nhttps://github.com/pysmt/pysmt/blob/8aaf1d3309e7402db20fafd6075a9ce7142fed85/pysmt/smtlib/parser/parser.py#L773-L790\n\nHowever, following the SMT-LIB specs:\n```\n〈attribute_value〉 ::= 〈spec_constant〉 | 〈symbol〉 | ( 〈s_expr〉∗ )\n〈attribute〉 ::= 〈keyword〉 | 〈keyword〉 〈attribute_value〉\n```\nAn attribute can also be a single keyword, without any associated value.",
+   "install": [
+    "-q -e .",
+    "-q -r dev-requirements.txt"
+   ]
+  },
+  {
+   "repo": "cogent3/cogent3",
+   "license": "BSD-3-Clause",
+   "instance_id": "cogent3__cogent3-1709",
+   "commit": "e2fa5fa9413589d354e31d3a48736a285f504f85",
+   "created": "2024-02-07",
+   "issue": "add attribute to `SeqView` to keep track of the original seqid\nThe problem: given a sequence with annotations, if it is renamed, the connection to the underlying annotations will be broken.\n\nSolving this requires keeping track of the \"parent\" name, which we are calling the seqid, via the `SeqView` class. \n\nThe first step is to add `seqid` as an argument to the constructor of `SeqView`:\n\n```py\nclass SeqView:\n    def __init__(\n        self,\n        seq,\n        *,\n        start: int = None,\n        stop: int = None,\n        step: int = None,\n        offset: int = 0,\n        seqid: str = None,\n    ):\n```\nand adding `_seqid` as an attribute of the class \n\n```py \nself._seqid = seqid\n```\n\nThen following class methods will need to be modified to cope:\n\n- `to_rich_dict` \n- `from_rich_dict`\n- `copy`\n\n@GavinHuttley \n\nThe expected behaviour is that when a `SeqView` instance is created, and is attached to a `Sequence` with a name, upon initialisation the `seqid` will be assigned the value of the `name`?",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "dask/dask-jobqueue",
+   "license": "BSD-3-Clause",
+   "instance_id": "dask__dask-jobqueue-584",
+   "commit": "c1621c286bb4376c4315875d179254a0bd5e0b00",
+   "created": "2022-09-01",
+   "issue": "SLURMCluster: header_skip should not skip user-defined extra header lines\nCurrently, with `SLURMCluster`, the user can add arbitrary header lines by adding them to the `job_extra` list. These extra lines [end up in the `job_header` attribute](https://github.com/dask/dask-jobqueue/blob/d7afbfe50191a4dca5f07ee506294edebbe05ad5/dask_jobqueue/slurm.py#L80_L83) right upon initialisation of the cluster.\n\nBefore submitting a job, the [`header_skip` list is used to filter all header lines](https://github.com/dask/dask-jobqueue/blob/d7afbfe50191a4dca5f07ee506294edebbe05ad5/dask_jobqueue/core.py#L280_L286) and removes lines matching the skip list even if the user explicitly set them via `job_extra`.\n\n(This came up in #469.)",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-asyncio cryptography"
+   ]
+  },
+  {
+   "repo": "pdm-project/pdm",
+   "license": "MIT",
+   "instance_id": "pdm-project__pdm-2795",
+   "commit": "577f88319f3f17f4ef5b699a08bc3d6e5ae92152",
+   "created": "2024-04-11",
+   "issue": "`[tool.pdm.options]` is ignored by `pdm --config <somefile> ...`\n- [x] I have searched the issue tracker and believe that this is not a duplicate.\n\n**Make sure you run commands with `-v` flag before pasting the output.**\n\n## Steps to reproduce\n\nStart a project with this `pyproject.toml`:\n```\n[tool.pdm.options]\nlock = [\"--verbose\"]\n\n[project]\nname = \"\"\nversion = \"\"\ndescription = \"\"\nauthors = []\nlicense = {text = \"MIT\"}\ndependencies = []\nrequires-python = \">=3.11\"\n```\n\nThen run `pdm -c /dev/null lock` or `pdm --config /dev/null lock`.\n\n## Actual behavior\n\n<!--A clear and concise description the result of the above steps-->\n\nThe `--verbose` option is not applied to `pdm lock`.\n\n## Expected behavior\n\n<!--A clear and concise description of what you expected to happen.-->\n\nIt should be equivalent to `pdm lock --verbose`, according to the documentation.\n\nAs a workaround, I can use `pdm --config=/dev/null lock`, in which case the `--verbose` does seem to be applied correctly.\n\n## Environment Information\n\n```bash\n# Paste the output of `pdm info && pdm info --env` below:\nPDM version:\n  2.13.0\nPython Interpreter:\n  /home/darsh/virtualenvs/python3.11/bin/python (3.11)\nProject Root:\n  /home/darsh/work/pdm-test\nLocal Packages:\n  /home/darsh/work/pdm-test/__pypackages__/3.11\n{\n  \"implementation_name\": \"cpython\",\n  \"implementation_version\": \"3.11.9\",\n  \"os_name\": \"posix\",\n  \"platform_machine\": \"x86_64\",\n  \"platform_release\": \"5.15.0-102-generic\",\n  \"platform_system\": \"Linux\",\n  \"platform_version\": \"#112~20.04.1-Ubuntu SMP Thu Mar 14 14:28:24 UTC 2024\",\n  \"python_full_version\": \"3.11.9\",\n  \"platform_python_implementation\": \"CPython\",\n  \"python_version\": \"3.11\",\n  \"sys_platform\": \"linux\"\n}\n```\n",
+   "install": [
+    "-q -e .",
+    "-q -e '.[pytest]'",
+    "-q -e '.[msgpack]'",
+    "-q pytest-xdist pytest-cov pytest-httpserver",
+    "-q 'hishel==0.0.32'"
+   ]
+  },
+  {
+   "repo": "vitalik/django-ninja",
+   "license": "MIT",
+   "instance_id": "vitalik__django-ninja-1185",
+   "commit": "c6d44b62a180fcf8ddfd73d67e0274a77b9d30ae",
+   "created": "2024-06-04",
+   "issue": "[BUG] `SmallAutoField` missing from `ninja.orm.fields`\n**Describe the bug**\n`SmallAutoField` missing from `ninja.orm.fields`\nIf you try to use `create_schema` on a model that has a `SmallAutoField`, you will get:\n```\nFile \"/usr/local/lib/python3.12/site-packages/ninja/orm/fields.py\", line 144, in get_schema_field\n    python_type = TYPES[internal_type]\n                  ~~~~~^^^^^^^^^^^^^\n```\n\n**Versions (please complete the following information):**\npython 3.12\ndjango 5.0.4\nninja 1.1.0\npydantic 2.6.4\n\n",
+   "install": [
+    "-q Django pydantic pytest pytest-django pytest-asyncio psycopg2-binary",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "stravalib/stravalib",
+   "license": "Apache-2.0",
+   "instance_id": "stravalib__stravalib-584",
+   "commit": "6e82acc20434dd6dbd636442a63ed10ba68b6f2b",
+   "created": "2024-09-12",
+   "issue": "BUG: ActivityType comparison and serialization issues\n### Stravalib version checks\n\n- [X] I have tested this in a new clean environment with only stravalib and core python files.\n\n- [X] I have checked that this issue has not already been reported.\n\n- [X] I have confirmed this bug exists on the [latest version](https://pypi.org/project/stravalib/) of stravalib.\n\n- [X] I have confirmed this bug exists on the [main branch](https://github.com/stravalib/stravalib) of stravalib.\n\n\n### What operating system are you seeing the problem on?\n\nMac\n\n### What version of python or you running?\n\n```python\n3.10.10\n```\n\n\n### Reproducible Example\n\n```python\nfrom stravalib.model import SummaryActivity\n\na = SummaryActivity.model_validate({'type': 'Run'})\na.type == 'Run'\n# Expecting True, but returns False\n```\n\n\n### Issue Description\n\nAn activity's `type` attribute is of type `RelaxedActivityType`, but (since the pydantic v2 bump) doesn't behave as a `Literal[str]` anymore. This leads to subtle but potentially dangerous bugs, as seen above. This is a breaking change in 2.0 that we didn't document.\n\n### Expected Behavior\n\n`SummaryActivity.type` should return a type comparable with the previously used `Literal[]`, i.e., something that can be compared to `str` types and should be serialized as `str`.\n\n### Your environment\n\nNot appliccable\n\n### Code of Conduct\n\n- [X] I agree to follow this project's Code of Conduct",
+   "install": [
+    "-q -e .[tests]"
+   ]
+  },
+  {
+   "repo": "quantumlib/OpenFermion",
+   "license": "Apache-2.0",
+   "instance_id": "quantumlib__openfermion-894",
+   "commit": "e33a29e7bf8ca0c9a85a97a8be89851b74040387",
+   "created": "2024-08-27",
+   "issue": "Newer versions of jax introduce breaking change when import jax.config \nE.g. https://github.com/quantumlib/OpenFermion/blob/e33a29e7bf8ca0c9a85a97a8be89851b74040387/src/openfermion/resource_estimates/thc/utils/thc_objectives.py#L6 causes an error for jax > 0.4.23 (which is what the CI is currently pinned to)",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov nbformat jupyter"
+   ]
+  },
+  {
+   "repo": "napalm-automation/napalm",
+   "license": "Apache-2.0",
+   "instance_id": "napalm-automation__napalm-2152",
+   "commit": "d0d2a3e70d21d0556de71ab0462bd71a1450f820",
+   "created": "2024-11-04",
+   "issue": "Bug Report: NAPALM get_facts() incorrect os_version parsing on Nexus 9K with NXOS 10.3(5)\n## Description\nThe NAPALM `get_facts()` method is not correctly parsing the os_version for Cisco Nexus switches running NXOS 10.3(5). Instead of returning the actual version number, it returns the literal string \"version\".\n\n## Environment\n- Device Model: Cisco Nexus9000 C93180YC-FX3 chassis\n- NXOS Version: 10.3(5) [Maintenance Release]\n- NAPALM Version: 5.0.0\n\n## Current Behavior\n`get_facts()` returns:\n```python\n{\n    'uptime': 123456.0,\n    'vendor': 'Cisco',\n    'os_version': 'version',  # This is incorrect\n    'serial_number': 'FAKESERIAL',\n    'model': 'Nexus9000 C93180YC-FX3 Chassis',\n    'hostname': 'SWITCH1',\n    ...\n}\n```\n\n## Expected Behavior\n`get_facts()` should return:\n```python\n{\n    ...\n    'os_version': '10.3(5)',  # This is the expected value\n    ...\n}\n```\n\n## Raw Device Output\n```\nCisco Nexus Operating System (NX-OS) Software\nTAC support: http://www.cisco.com/tac\nCopyright (C) 2002-2024, Cisco and/or its affiliates.\n[...]\nSoftware\n  BIOS: version 01.09\n  NXOS: version 10.3(5) [Maintenance Release]\n  Host NXOS: version 10.3(5)\n  BIOS compile time: 10/08/2023\n  NXOS image file is: bootflash:///nxos64-cs.10.3.5.M.bin\n  NXOS compile time: 4/30/2024 12:00:00 [05/08/2024 05:39:13]\n  NXOS boot mode: LXC\n```\n\n## Steps to Reproduce\n1. Connect to a Cisco Nexus switch running NXOS 10.3(5) using NAPALM\n2. Call the `get_facts()` method\n3. Observe that the 'os_version' field contains \"version\" instead of \"10.3(5)\"\n\n## Additional Notes\n- The issue appears to be in the regex parsing of the 'show version' output\n- The version string includes \"[Maintenance Release]\" suffix which might be affecting the parsing\n- This might affect other NXOS versions with similar output format\n\n## Possible Fix Direction\nThe current regex pattern in the NX-OS driver may need to be updated to handle the version string format \"X.X(X) [Maintenance Release]\" correctly.",
+   "install": [
+    "-q -e .",
+    "-q -r requirements.txt",
+    "-q -r requirements-dev.txt"
+   ]
+  },
+  {
+   "repo": "pydata/sparse",
+   "license": "BSD-3-Clause",
+   "instance_id": "pydata__sparse-870",
+   "commit": "afb52127269aef50a7bc54d325d0970c87e1e6d9",
+   "created": "2025-05-10",
+   "issue": "Bug: Complex conjugate makes matrices incompatible\n### sparse version checks\n\n- [x] I checked that this issue has not been reported before [list of issues](https://github.com/pydata/sparse/issues).\n\n- [x] I have confirmed this bug exists on the latest version of sparse.\n\n- [x] I have confirmed this bug exists on the main branch of sparse.\n\n\n### Describe the bug\n\nWhen I take the conjugate transpose of a complex sparse matrix it becomes unusable because of the changed fill_value `0j -> -0j` (i.e. I cannot multiply other matrices with it)\n\n### Steps or code to reproduce the bug\n\nConsidering a minimal example with the Pauli-Y matrix and its conjugate:\n\n```python\nimport numpy as np\nimport sparse\n\nY = np.array([[0, -1j], [+1j, 0]])\nYsp = sparse.COO.from_numpy(Y)\nprint(Ysp.shape, Ysp.dtype, Ysp.fill_value)\n# ((2, 2), dtype('complex128'), np.complex128(0j))\nprint(Ysp @ Ysp) # works fine\nprint(Ysp.conj().T @ Y) # <---- this gives error\nprint(Ysp.conj().T @ Ysp) # <---- also error\nprint(Ysp.conj().T @ Ysp.conj().T) # <---- also error\n```\nOne can fix the error by manually overriding the `fill_value` property. But this seems like a hack.\n\n### Expected results\n\nYsp.conj().T @ Y  should give 2x2 identity with dtype=complex128\n\n### Actual results\n\nError message:\n\n> ---------------------------------------------------------------------------\n> ValueError                                Traceback (most recent call last)\n> Cell In[271], line 1\n> ----> 1 Ysp.conj().T @ Y\n>       2 Ysp.conj().T @ Ysp.conj().T\n>       3 # Ysp @ Ysp\n> \n> File [.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_coo/core.py:962](.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_coo/core.py:962), in COO.__matmul__(self, other)\n>     959 from .._common import matmul\n>     961 try:\n> --> 962     return matmul(self, other)\n>     963 except NotImplementedError:\n>     964     return NotImplemented\n> \n> File [.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_common.py:241](.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_common.py:241), in matmul(a, b)\n>     218 def matmul(a, b):\n>     219     \"\"\"Perform the equivalent of [`numpy.matmul`][] on two arrays.\n>     220 \n>     221     Parameters\n>    (...)    239     - `COO.__matmul__`: Equivalent function for COO objects.\n>     240     \"\"\"\n> --> 241     check_zero_fill_value(a, b)\n>     242     if not hasattr(a, \"ndim\") or not hasattr(b, \"ndim\"):\n>     243         raise TypeError(f\"Cannot perform dot product on types {type(a)}, {type(b)}\")\n> \n> File [.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_utils.py:592](.../.venv/lib/python3.13/site-packages/sparse/numba_backend/_utils.py:592), in check_zero_fill_value(*args)\n>     590 for i, arg in enumerate(args):\n>     591     if hasattr(arg, \"fill_value\") and not equivalent(arg.fill_value, _zero_of_dtype(arg.dtype)):\n> --> 592         raise ValueError(\n>     593             f\"This operation requires zero fill values, but argument {i:d} had a fill value of {arg.fill_value!s}.\"\n>     594         )\n> \n> ValueError: This operation requires zero fill values, but argument 0 had a fill value of -0j.\n\n### Please describe your system.\n\n1. OS and version: Centos Rocky Linux 9.5 (Blue Onyx)\n2. sparse version `sparse.__version__ = 0.16.0`\n3. NumPy version `np.__version__  = 2.2.4`\n4. Numba version `numba.__version__ = 0.61.2`\n\n\n### Relevant log output\n\n```shell\n\n```",
+   "install": [
+    "-q -e '.[tests]'"
+   ]
+  },
+  {
+   "repo": "twisted/towncrier",
+   "license": "MIT",
+   "instance_id": "twisted__towncrier-696",
+   "commit": "f080db690e77bf2a39692422d60df277632cb398",
+   "created": "2025-03-31",
+   "issue": "Markdown renderer should infer header level from title format\nIf you e.g. set `title_format = \"#### {name} {version}\"`, section headers will have the same header level as the title.\n\nThis shouldn’t be the case. Instead sections and section-less categories should be one header level below the title, and categories within sections one more.\n\nSince specifying arbitrarily deep header sections in the `title_format` option, this should of course work by default and not require a template.\n\nExample output:\n\n```markdown\n<!-- level(header) is defined by `title_format` ⇒ here level 4 -->\n#### Foo 1.2.3\n\n<!-- section-less categories are at level(header) + 1 ⇒ here level 5 -->\n##### Features\n- Added abc\n\n<!-- sections are at level(header) + 1 too ⇒ here level 5 -->\n##### Web\n\n<!-- categories within sections are at level(header) + 2 ⇒ here level 6 -->\n###### Bugfixes\n- Fixed xyz\n```\n",
+   "install": [
+    "-q pytest twisted",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "joshuadavidthomas/django-bird",
+   "license": "MIT",
+   "instance_id": "joshuadavidthomas__django-bird-183",
+   "commit": "2611d3e774d0854cc210bee61fffb9ee2fa8b947",
+   "created": "2025-02-13",
+   "issue": "Component usage scanning incomplete making the asset tags not load assets for components\nUGH! I thought I had solved this with the most recent updates to the component scanning, but I just ran into a pretty serious bug regarding this.\n\nIf you are extending a template that has components in it, that extended template is not marked as using the components from the parent extended template. For example, let's say we have a base template that uses a button component with some CSS assets attached to it:\n\n```htmldjango\n# base.html\n{% bird:css %}\n{% bird button %}\n\tA button used in a base template!\n{% endbird button %}\n{% block content %}{% endblock content %}\n```\n\n```htmldjango\n# extended.html\n{% extends \"base.html\" %}\n{% block content %}\n\tWhen rendered, this will have have the button above this, but the CSS will not be present on this page.\n{% endblock content %}\n```\n\nIf you scan the template for the bird tags, you see it correctly handle the parental extension relationship:\n\n```python\nIn [1]: from django_bird.templates import scan_template_for_bird_tag\n\nIn [2]: scan_template_for_bird_tag(\"base.html\")\nOut[2]: {'button'}\n\nIn [3]: scan_template_for_bird_tag(\"extended.html\")\nOut[3]: {'button'}\n```\n\nThe issue is this chunk of code:\n\nhttps://github.com/joshuadavidthomas/django-bird/blob/2611d3e774d0854cc210bee61fffb9ee2fa8b947/src/django_bird/components.py#L201-L209\n\nWe only scan the templates that have a bird tag in it, defeating the purpose of all that logic around extend and include tags in `django_bird.templates.NodeVisitor`, so the `extended.html` template would never be scanned in the first place!\n\n```python\nIn [4]: from django_bird.templates import gather_bird_tag_template_usage\n\nIn [5]: list(gather_bird_tag_template_usage())\nOut[5]:\n[(PosixPath('/app/templates/base.html'), PosixPath('/app/templates'))]\n```\n\nI know at one point when I was writing this, I was scanning all templates but put this in there for performance concerns (prematurely it looks like) since this scanning happens at app initialization, but it's completely defeating the purpose of it. ",
+   "install": [
+    "-e . --quiet",
+    "pytest pytest-django pytest-cov pytest-xdist pytest-randomly --quiet"
+   ]
+  },
+  {
+   "repo": "callowayproject/bump-my-version",
+   "license": "MIT",
+   "instance_id": "callowayproject__bump-my-version-156",
+   "commit": "7d1406595e8d2fc6be440012497a8c077c2d6592",
+   "created": "2024-03-16",
+   "issue": "Passing invalid command line arguments does not result in non-zero exit code\n* bump-my-version version: 0.19.0\n* Python version: 3.9.13 / 3.9.18\n* Operating System: Windows 11 Pro 10.0.22631 Build 22631 / Debian Bookworm 12.5\n\n### Description\n\nWhen invalid argument(s) are passed to the `bump-my-version` tool, it displays the usage message, but then exits with a zero status which can mask the problem in automation jobs relying on command exit code.\n\n### What I Did\n\n```\nbump-my-version.exe --foo bump patch && echo Success\n```\n\nResults in\n\n```\n Usage: bump-my-version [OPTIONS] COMMAND [ARGS]...\n\n Version bump your Python project.\n\n╭─ Options ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮\n│ --version      Show the version and exit.                                                                            │\n╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮\n│ bump                   Change the version.                                                                           │\n│ replace                Replace the version in files.                                                                 │\n│ sample-config          Print a sample configuration file.                                                            │\n│ show                   Show current configuration information.                                                       │\n│ show-bump              Show the possible versions resulting from the bump subcommand.                                │\n╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n\nSuccess\n```\n",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov pytest-mock pytest-localserver>=0.9.0.post0 freezegun pytest-sugar"
+   ]
+  },
+  {
+   "repo": "prometheus/client_python",
+   "license": "Apache-2.0",
+   "instance_id": "prometheus__client_python-666",
+   "commit": "921fd6761c55028abea72257566f860dd63d089e",
+   "created": "2021-06-10",
+   "issue": "No error on missing labels for Gauge.set_function()\nIf I try to assign a function to a Gauge using `set_function()`, the Prometheus library does not error even if the labels are missing.\n\nThis code should error, but it does not:\n\n```python\nimport prometheus_client\n\nprocessed_input_messages = prometheus_client.Gauge(\n    name=\"my_gauge\",\n    documentation=\"A generic Gauge.\",\n    labelnames=[\"a\", \"b\"],\n)\n\nif __name__ == '__main__':\n    # This should fail, because the \"a\" and \"b\" labels are not provided!\n    processed_input_messages.set_function(lambda: 1)\n```\n\nIn general, it would be important to check, for every metric type, if all the labels are set when calling `.set()`, `.inc()`, `.set_function()`, and the other similar metrics.",
+   "install": [
+    "-q -e .",
+    "-q pytest coverage attrs twisted asgiref"
+   ]
+  },
+  {
+   "repo": "alan-turing-institute/sktime",
+   "license": "BSD-3-Clause",
+   "instance_id": "alan-turing-institute__sktime-3231",
+   "commit": "163f110563d340a393ceefb0341d7239cec32ba2",
+   "created": "2022-08-10",
+   "issue": "[BUG] IndexError when selecting `return_X_y=False` and `return_type` is not referencing to a pandas dataframe.\n**Describe the bug**\n<!--\nA clear and concise description of what the bug is.\n-->\nAs per the discussion in #2697, it was [found](https://github.com/alan-turing-institute/sktime/issues/2697#issuecomment-1196290311) that `_load_provided_dataset()` must throw an error if `return_type` is not a reference to `pd.DataFrame` and `return_X_y=False`. This happens because of code appends the response variable into predictors under the column name 'class_val'.\n\n**To Reproduce**\n<!--\nAdd a Minimal, Complete, and Verifiable example (for more details, see e.g. https://stackoverflow.com/help/mcve\n\nIf the code is too long, feel free to put it in a public gist and link it in the issue: https://gist.github.com\n-->\n\n```python\nimport sktime\nfrom sktime.datasets._data_io import _load_provided_dataset\n\ndef test_load_provided_dataset():\n    name = \"UnitTest\"                                    # referencing to dataset available for testing in the directory 'datasets/data/'\n    X, y = _load_provided_dataset(name, return_type='np2D', return_X_y=False)\n    print(X.shape, y.shape)\n\nif __name__ == \"__main__\":\n    print(\"Staring program\")\n    test_load_provided_dataset()\n    print(\"Done\")\n```\n\n**Output of above code**\n```\nPS D:\\Projects\\sktime\\sktime\\sktime\\datasets\\tests> D:/Anaconda/envs/sktime-dev/python temp_test_data_io.py\nStaring program\nTraceback (most recent call last):\n  File \"temp_test_data_io.py\", line 11, in <module>\n    test_load_provided_dataset()\n  File \"temp_test_data_io.py\", line 6, in test_load_provided_dataset\n    X, y = _load_provided_dataset(name, return_type='np2D', return_X_y=False)\n  File \"d:\\projects\\sktime\\sktime\\sktime\\datasets\\_data_io.py\", line 224, in _load_provided_dataset\n    X[\"class_val\"] = pd.Series(y)\nIndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices\n```\n\n**Expected behavior**\n<!--\nA clear and concise description of what you expected to happen.\n-->\nThis clearly is an issue because we are not checking the instance type of X, which could be `np.array` or `pd.DataFrame`.\n\n**Solutions(?)**\n* _Solution 1: Check instance and append in the appropriate axis_\n  Consider the following cases \n  - Univariate, 2D, equal length data (`X=np.random.randn(20, 24), y=np.random.randn(20,)`) then `output.shape=(20,25)`\n  - Univariate 3D, equal length data (`X=np.random.randn(20,1,24), y=np.random.randn(20,)`) then `output.shape=(20,1,25)`\n  - Multivariate, equal length data (`X=np.random.randn(20,6,24), y=np.random.randn(20,)`) then `output.shape=(20,6,25)`; requires tiling labels which might not be desirable.\n \n  I think it should also work for unequal length data but I need confirmation. The only drawback of this solution apart from the repetition of y in the multivariate case is that it might be less intuitive.\n\n* _Solution 2: Force convert the data into pandas dataframe and give a warning about the conversion._\n\n**Final Comments**\n- There are more solutions to this but I think these two are the most straightforward. I also have the code ready for the first solution and will send a pull request if that is chosen, otherwise I'll take a day's time to send a pull request if we move forward with any other solution.\n- I can also add unit tests regarding the same, I don't know if having tests for private methods are a thing or not, but I think it won't hurt having more tests.\n\n**Versions**\n<details>\n\n<!--\nPlease run the following code snippet and paste the output here:\n \nfrom sktime import show_versions; show_versions()\n-->\n```\nD:\\Anaconda\\envs\\sktime-dev\\lib\\site-packages\\_distutils_hack\\__init__.py:33: UserWarning: Setuptools is replacing distutils.\n  warnings.warn(\"Setuptools is replacing distutils.\")\n\nSystem:\n    python: 3.8.13 | packaged by conda-forge | (default, Mar 25 2022, 05:59:00) [MSC v.1929 64 bit (AMD64)]\nexecutable: D:\\Anaconda\\envs\\sktime-dev\\python.exe\n   machine: Windows-10-10.0.22000-SP0\n\nPython dependencies:\n          pip: 22.1.2\n   setuptools: 63.1.0\n      sklearn: 1.1.1\n       sktime: 0.13.0\n  statsmodels: 0.13.2\n        numpy: 1.22.4\n        scipy: 1.8.1\n       pandas: 1.4.3\n   matplotlib: 3.5.2\n       joblib: 1.1.0\n        numba: 0.55.2\n     pmdarima: None\n      tsfresh: None\n```\n</details>\n\n<!-- Thanks for contributing! -->\n",
+   "install": [
+    "-q -e .[dev]"
+   ]
+  },
+  {
+   "repo": "xgcm/xgcm",
+   "license": "MIT",
+   "instance_id": "xgcm__xgcm-451",
+   "commit": "bfbc717b6571cef7bd7f50cbefb7ee525b83e35f",
+   "created": "2022-03-24",
+   "issue": "[BUG] Can't apply grid ufunc with padding if axis position doesn't change\nI realised that I overlooked quite an important case: currently if you try to apply a grid ufunc which pads along an axis but still returns a variable which has that same `axis:position` pair as the input, `xr.apply_ufunc` will throw an error. For example whilst this works:\n\n```python\n@as_grid_ufunc(\"(X:center)->(X:left)\", boundary_width={\"X\": (1, 0)})\ndef diff_center_to_left(a):\n    return a[..., 1:] - a[..., :-1]\n```\n\nthis does not:\n\n```python\n@as_grid_ufunc(\"(X:center)->(X:center)\", boundary_width={\"X\": (2, 0)})\ndef diff_center_to_center_second_order(a):\n    return 0.5 * (a[..., 2:] - a[..., :-2])\n```\n\nThe latter throws an error like\n\n```\nValueError: size of dimension 'depth_c' on inputs was unexpectedly changed by applied function from 11 to 9. \nOnly dimensions specified in ``exclude_dims`` with xarray.apply_ufunc are allowed to change size.\n```\n\nThe reason is that the dimensions of the output variable are set by the grid positions in the signature - in the first case we pad a dimension to be longer, then act on it with `xr.apply_ufunc` and want the output to be shorter _along a different dimension_, whereas in the second case we pad a dimension to be longer, then act on it with `xr.apply_ufunc` and want the output to be shorter _along that same dimension_.\n\nThere are potentially two ways to fix this:\n1) Do something clever with renaming dimensions to have temporary names whilst inside `xr.apply_ufunc`, so xarray doesn't realise there is a conflict in sizes,\n2) Move the padding inside the ufunc as described in #436.\n\n--- \n\nThis bug is currently what's stopping me from computing vorticity of LLC data @rabernat FYI, because the simplest grid ufunc for that looks like this (see #436)\n\n```python\ndef diff(a, axis):\n    def _diff(a):\n        return a[..., 1:] - a[..., :-1]\n    \n    return np.apply_along_axis(_diff, axis, a)\n\n\n@as_grid_ufunc(\"(lon:left,lat:center),(lon:center,lat:left)->(lon:left,lat:left)\",\n               boundary_width={\"lon\": (1, 0), \"lat\": (1, 0)})\ndef vort(u, v):\n    \"\"\"This needs to return an array 1 element smaller along both axis -1 & -2.\"\"\"\n    u_trimmed = u[..., 1:]\n    v_trimmed = v[..., 1:, :]\n    \n    return (\n        diff(v_trimmed, axis=-1)\n        - diff(u_trimmed, axis=-2)\n    )\n```\nwhich has `lon:left` and `lat:left` on both inputs and outputs.",
+   "install": [
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "narwhals-dev/narwhals",
+   "license": "MIT",
+   "instance_id": "narwhals-dev__narwhals-2206",
+   "commit": "df38225598b204b041af3a6def9bc06d6495636a",
+   "created": "2025-03-14",
+   "issue": "api: disallow `LazyFrame.select()`\n`lf.select()` is a bit problematic and varies a bit across backends, as for duckdb/sqlframe it seems we don't have a way to return a table with 0 rows and 0 columns\n\nI propose to just require that at least one expression be passed to `LazyFrame.select`, problem solved",
+   "install": [
+    "-q hatchling",
+    "-q -e \".[pandas,polars,pyarrow]\"",
+    "-q pytest pytest-cov pytest-env pytest-randomly pytest-xdist hypothesis"
+   ]
+  },
+  {
+   "repo": "vacanza/holidays",
+   "license": "MIT",
+   "instance_id": "vacanza__holidays-2487",
+   "commit": "dc951b726fbb662332612ae8fa986994fd6b9cbe",
+   "created": "2025-04-22",
+   "issue": "Add 3 May 2025 polling day to Singapore data\nPlease add 3 May 2025 as a public holiday for Singapore, \"Polling Day\".\n\nSource: https://www.mom.gov.sg/newsroom/press-releases/2025/0415-public-holiday-on-polling-day_3-may-2025\n\n@arkid15r and @KJhellico, thanks for all your work and the great improvements to this project!",
+   "install": [
+    "-q -r requirements/runtime.txt",
+    "-q -r requirements/tests.txt",
+    "-q -e ."
+   ]
   }
  ]
 }

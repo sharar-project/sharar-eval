@@ -1477,7 +1477,7 @@ def test_the_user_is_asked_again_when_its_thinking_took_the_room(tmp_path, monke
     assert bodies[0]["max_tokens"] == 9000
 
 
-def test_every_repository_that_cannot_be_prepared_is_named(tmp_path, monkeypatch):
+def test_gathering_stops_early_on_a_silent_user_and_names_what_cannot_be_prepared(tmp_path, monkeypatch):
     from evals.infer_bench import gather, sandbox
     (tmp_path / "projects.json").write_text(json.dumps({"projects": [{"repo": f"o/{n}"} for n in "abc"]}))
     monkeypatch.setattr(gather, "PROJECTS", tmp_path / "projects.json")
@@ -1490,6 +1490,11 @@ def test_every_repository_that_cannot_be_prepared_is_named(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as e:
         run.main(["gather", "--prepare", "--sessions", "3", "--out", str(tmp_path / "set"), "--work", str(tmp_path / "work"),
                   "--python", sys.executable, "--claude", sys.executable])
+    monkeypatch.setattr(gather, "model_of", lambda url: "thinker")
+    monkeypatch.setattr(gather, "next_message", lambda *a: ("open", ""))
+    with pytest.raises(SystemExit, match="thinker wrote no opening message"):
+        run.main(["gather", "--url", "http://x", "--sessions", "3", "--out", str(tmp_path / "set"), "--work", str(tmp_path / "work"),
+                  "--python", sys.executable, "--claude", sys.executable])
     assert "2 of 3" in str(e.value) and "o/a: no compiler" in str(e.value) and "o/c: no compiler" in str(e.value)
 
 
@@ -1499,7 +1504,6 @@ def test_every_repository_that_cannot_be_prepared_is_named(tmp_path, monkeypatch
     (230_000, "API Error: 500 the engine died", "the agent failed: API Error: 500 the engine died"),
     (40_000, "Prompt is too long", "the agent failed: Prompt is too long")])
 def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypatch, size, said, end):
-    import socket
     from types import SimpleNamespace
 
     from evals.infer_bench import gather
@@ -1514,10 +1518,7 @@ def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypa
     monkeypatch.setattr(project, "run", ran)
     monkeypatch.setattr(gather, "next_message", lambda *a: ("open", "go on"))
     monkeypatch.setattr(gather, "last_prompt", lambda rec: size - 10_000 if len(room) < 2 else size)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
     args = SimpleNamespace(out=tmp_path, url=server, user_url=None, user_effort="off", user_thinking_tokens=0, seed=0, limit=262_144,
                            tokens=240_000, hours=1)
-    assert gather.record(project, args, port, {"model": "m", "user_model": "m"})["end"] == end
+    assert gather.record(project, args, {"model": "m", "user_model": "m"})["end"] == end
     assert room == [32000, min(32000, (262_144 - size + 10_000) // 2)]

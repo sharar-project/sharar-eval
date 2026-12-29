@@ -53,7 +53,6 @@ PACKAGES = ("pytest<8", "setuptools<66", "wheel", "setuptools_scm<8", "hatchling
             "pympler", "cloudpickle", "pexpect")
 MESSAGE_TOKENS = 1000  # of one message of the user
 MESSAGE_S = 5400  # the longest the agent may work on one message
-PORT = 31500
 COMPLETE = "reached the length"
 FULL = 0.85  # of the context: an agent refused for length from here on has filled it (Claude Code stops some 23K tokens short)
 
@@ -202,7 +201,7 @@ def complete(session: dict, limit: int) -> bool:
     return session["end"] == COMPLETE or bool(session["messages"]) and filled(session["messages"][-1]["prompt_tokens"], limit, session["end"])
 
 
-def record(project: Project, args, port: int, about: dict) -> dict:
+def record(project: Project, args, about: dict) -> dict:
     """One session into SET/rec/<name>; what ended it, and a line for each of the user's messages."""
     rec = Path(args.out) / "rec" / project.name
     done, model, user_model = rec / "session.json", about["model"], about["user_model"]
@@ -210,7 +209,8 @@ def record(project: Project, args, port: int, about: dict) -> dict:
         return json.loads(done.read_text())
     if rec.exists():
         raise SystemExit(f"infer-bench: {rec} holds an unfinished recording: move it away to record that session again")
-    proxy = agent_traffic.Recorder("127.0.0.1", port, args.url, rec)
+    proxy = agent_traffic.Recorder("127.0.0.1", 0, args.url, rec)  # any free port: other jobs may share the machine
+    port = proxy.server_address[1]
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     env = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_API_KEY": "none", "ANTHROPIC_MODEL": f"{model}[1m]",
            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(args.limit),
@@ -373,6 +373,12 @@ def cmd(args) -> int:
     python = Path(args.python).resolve()
     box = sandbox.choose(args.sandbox, python)
     projects = [Project(p, work, python, claude, box) for p in known[:args.sessions][slice(*shard(args.shard))]]
+    if not args.prepare:
+        model = model_of(args.url)
+        user_model = model_of(args.user_url) if args.user_url else model
+        if not next_message(args.user_url or args.url, user_model, projects[0], [], random.Random(0), args.user_effort, args.user_thinking_tokens)[1]:
+            raise SystemExit(f"infer-bench: {user_model} wrote no opening message as the user in three tries. If it thinks although it is told not "
+                             "to, give it --user-effort low and more --user-thinking-tokens")
     work.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
         failed = [f for f in pool.map(prepared, projects) if f]
@@ -383,12 +389,11 @@ def cmd(args) -> int:
     if args.prepare:
         return 0
     (out / "rec").mkdir(parents=True, exist_ok=True)
-    model = model_of(args.url)
-    about = {"model": model, "user_model": model_of(args.user_url) if args.user_url else model, "user_effort": args.user_effort,
+    about = {"model": model, "user_model": user_model, "user_effort": args.user_effort,
              "agent": subprocess.run([str(claude), "--version"], capture_output=True, text=True).stdout.strip(), "tools": TOOLS,
              "seed": args.seed, "target_tokens": args.tokens, "engine_version": args.engine_version}
     with ThreadPoolExecutor(args.parallel) as pool:
-        ends = list(pool.map(lambda x: record(x[1], args, PORT + x[0], about), enumerate(projects)))
+        ends = list(pool.map(lambda p: record(p, args, about), projects))
     for p, e in zip(projects, ends):
         print(f"{p.name}: {e['end']}", flush=True)
     return 0 if args.shard else finish(out, known, args.sessions, args.limit)
