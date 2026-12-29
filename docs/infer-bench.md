@@ -173,11 +173,17 @@ are about 60K tokens at the median, their replies about 330. Turns run as the mo
 stopping by themselves.
 
 **Copying or writing.** A drafter gains most where a reply repeats its context, and an n-gram lookup gets that without a
-model. So every recorded turn carries the share of its tokens such a lookup would have named right, and a level: low
-(under 30%), mixed, high (from 50%). In these sessions the levels hold 57%, 27% and 16% of the tokens; thinking is 21%
-copyable, the rest of a reply 65%. The one-agent line of the speed table is split by level, with the accepted length
-beside what the lookup drafter itself would reach on the same replies (`n-gram`): a gain at high copying alone is
-copying, and a learned drafter has to beat that column. The label needs only the text, so it is the same for every engine.
+model. Where the engine reports its draft rounds (Hibana's traces: start it with `HIBANA_TRACES=DIR`, run with
+`--engine-traces DIR`), the one-agent line is followed by the accepted length on copied tokens and on new ones, for
+thinking and for the rest of the reply, each beside what the lookup alone would reach on the same tokens. A token is
+copied when the lookup names it. A gain on copied tokens alone is copying; a lookup alone stays at 1.03 to 1.05 on new
+ones, and adding a perfect one to a learned drafter moved its new-token number by 0.1% (simulated on 1,300 logged
+replies of Flash-Next and Muse).
+
+Whole turns also get a level, low (under 30% copied), mixed or high (from 50%), which only checks that a set holds
+enough of each: in the public sessions they hold 57%, 27% and 16% of the tokens. No speed is reported by level. Turns
+are mixtures: the low ones still hold 37% of the copied tokens, and two turns in five are within 5 points of a cutoff. New does not
+mean hard either: a learned drafter names 53% of the new tokens of sampled thinking and 88% of GSM8K's.
 
 **Sessions for a model.** `infer-bench gather --url URL --out SET --python PYTHON3.10` makes a set with the model that is
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,

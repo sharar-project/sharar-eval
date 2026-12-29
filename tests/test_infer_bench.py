@@ -1345,7 +1345,7 @@ def test_ruler_basic_is_one_mix_of_tasks_at_every_length():
     assert {r["grade"]["group"] for r in rows["1k"]} == set(corpora.BASIC_TASKS)
 
 
-def test_copy_levels_follow_what_a_lookup_could_have_copied():
+def test_copied_tokens_are_those_a_lookup_names():
     from evals.infer_bench import copying
     old = list(range(100, 160))
     lookup = copying.Lookup()
@@ -1354,14 +1354,20 @@ def test_copy_levels_follow_what_a_lookup_could_have_copied():
     again, new = lookup.add(old[10:40], keep=False), lookup.add(list(range(500, 530)), keep=False)
     assert (lookup.ids, lookup.seen) == (old, seen)  # a live reply leaves no trace in the conversation
     assert again == [False] * 3 + [True] * 27 and not any(new)  # three tokens are the shortest key
-    assert copying.rounds(new) == 30 and copying.rounds(again) == 3 + 4  # 27 right ones at 8 a round
+    assert copying.lookup_rounds(new) == [1] * 30 and copying.lookup_rounds(again) == [1, 1, 1, 8, 8, 8, 3]
+    # a round is shared by its tokens; the first token is the prefill's; 7 closes the thinking
+    r = {"prompt": old, "output": [500, 501, 7, *old[10:40]], "rounds": [2, 15, 15]}
+    s = copying.split([r], 7)
+    assert s["thinking"] == {"new": {"tokens": 2, "accept_length": 2.0, "ngram_accept_length": 1.0}}
+    assert s["rest"]["copied"]["tokens"] == 27 and s["rest"]["copied"]["accept_length"] == 15.0
+    assert s["rest"]["copied"]["ngram_accept_length"] == pytest.approx(27 / (3 + 3 / 3), abs=0.01) and copying.split([], 7) is None
     assert [copying.level(x) for x in (0.0, 0.29, 0.3, 0.5, 1.0)] == ["low", "low", "mixed", "high", "high"]
 
 
 def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_path, monkeypatch):
     import gzip
 
-    from evals.infer_bench import gather, perf
+    from evals.infer_bench import gather
     monkeypatch.setattr(gather, "PROJECTS", tmp_path / "projects.json")
     (tmp_path / "projects.json").write_text('{"source": "test", "projects": []}')
     out, home = tmp_path / "set", str(gather.Path.home())
@@ -1391,8 +1397,7 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_
     assert s["messages"][2]["reasoning_content"] == "thought 0" and s["messages"][2]["tool_calls"][0]["function"]["name"] == "Bash"
     assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2", "--engine", "hibana", "--out", str(tmp_path / "run")]) == 0
     [cell] = [json.loads(p.read_text()) for p in (tmp_path / "run" / "cells").glob("*/cell.json")]
-    assert sum(x["turns"] for x in cell["levels"].values()) == 2 and cell["levels"]["low"]["accept_length"] == pytest.approx(4.0)
-    assert "copying" in perf.render(perf.perf([tmp_path / "run"]))
+    assert cell["requests"] == 2 and cell["set"] == m["sha256"] and "copying" not in cell
     (out / "sessions.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what its manifest names"):
         gather.load(out)

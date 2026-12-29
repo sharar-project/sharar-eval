@@ -6,10 +6,9 @@
 
 Speed table: one line per text and context, one request at a time: decode tok/s, seconds to the first token, accepted
 length and the decoded tokens it was read over (under a few thousand it moves by itself); an agent's turns count as a
-text. The best and the worst line are named, because a headline is usually the best one. The agent's turns are also split
-by how much of the recorded reply an n-gram lookup would have copied (copying.py), beside the accepted length such a
-lookup reaches on the same replies: a drafter that only copies gains on `high copying` alone, and one no better than the
-`n-gram` column adds nothing to it.
+text. The best and the worst line are named, because a headline is usually the best one. Where the engine reports its
+draft rounds (`run --engine-traces`), an agent's tokens are also split into those an n-gram lookup would have copied from the
+conversation and new ones (copying.py), beside what that lookup alone would accept: a gain on copied text only is copying.
 
 Frontier: a point per number of agents (agents.py), throughput against the interactivity the slowest tenth of turns
 gets. `*` marks the points no other point beats on both. Several runs of one spec are several settings of one engine:
@@ -42,7 +41,7 @@ MEMORY_CAP_GIB = 110.0  # of a GB10's 121.7: the most an engine has held here is
 
 
 def text(s: dict) -> str:
-    return f"{s['corpus']} {s['context']}"
+    return f"{s['corpus'].rstrip('/').rsplit('/', 1)[-1]} {s['context']}"
 
 
 def table(cells: dict[str, dict]) -> dict:
@@ -50,10 +49,11 @@ def table(cells: dict[str, dict]) -> dict:
     rows = [{"text": text(s), "cell": name, "tok_s": s.get("decode_tps"), "ttft_s": s.get("ttft_p50_s"),
              "accept_length": (s.get("spec") or {}).get("accept_length"), "tokens": s.get("output_tokens"),
              "invalid": s.get("invalid")} for name, s in cells.items() if s["dispatch"] == "closed:1" or s.get("agents") == 1]
-    rows += [{"text": f"  {level} copying", "cell": name, "tok_s": x["decode_tps"], "ttft_s": None, "accept_length": x["accept_length"],
-              "ngram": x["ngram_accept_length"], "tokens": x["tokens"], "invalid": s.get("invalid"), "part": True}
-             for name, s in cells.items() for level, x in (s.get("levels") or {}).items() if x["turns"]]
-    ok = [r for r in rows if r["tok_s"] and not r["invalid"] and not r.get("part")]
+    rows += [{"text": f"  {kind} text, {'thinking' if part == 'thinking' else 'reply'}", "cell": r["cell"], "tok_s": None, "ttft_s": None,
+              "accept_length": x["accept_length"], "ngram": x["ngram_accept_length"], "tokens": x["tokens"], "invalid": r["invalid"]}
+             for r in rows if r["text"].endswith(" replay") for part, kinds in (cells[r["cell"]].get("copying") or {}).items()
+             for kind, x in kinds.items()]
+    ok = [r for r in rows if r["tok_s"] and not r["invalid"]]
     best, worst = (f(ok, key=lambda r: r["tok_s"]) if ok else None for f in (max, min))
     return {"rows": rows, "best": best, "worst": worst}
 

@@ -105,31 +105,6 @@ def pick_sessions(parquet: Path) -> list[dict]:
     raise SystemExit(f"infer-bench: {parquet} holds only {len(out)} sessions that fit")
 
 
-def by_level(tasks: list[dict], recs: list[dict]) -> dict:
-    """One agent's turns grouped by how much their recorded reply copies: decode rate and accepted length, beside what
-    the lookup drafter would accept on the replies this engine wrote (copying.py). `moved`: the share of turns whose own
-    reply falls in another level than the recorded one."""
-    live = {r["item"]: r for r in recs}
-    said = lambda r: copying.reply_text({"reasoning_content": r["reasoning"], "content": r["text"],  # noqa: E731
-                                         "tool_calls": [{"function": c} for c in r.get("tool_calls") or []]})
-    groups: dict[str, list] = {name: [] for name, _ in copying.LEVELS}
-    tok, seen = copying.tokenizer(), {r["task"] for r in recs}
-    for task in (t for t in tasks if t["task_id"] in seen):
-        for row, hits in copying.replies(task, tok, lambda row: said(live[row["turn_id"]]) if row["turn_id"] in live else None):
-            groups[row["level"]].append((live[row["turn_id"]], hits))
-    out = {}
-    for name, found in groups.items():
-        ts, specs, n = [timing(r) for r, _ in found], [r.get("spec") or {} for r, _ in found], sum(len(h) for _, h in found)
-        decode, rounds = sum(t["decode"] for t in ts), sum(s.get("req_rounds") or 0 for s in specs)
-        out[name] = {"turns": len(found), "tokens": sum(metrics.tokens(r) for r, _ in found),
-                     "decode_tps": round(sum(t["tokens"] for t in ts) / decode, 2) if decode else None,
-                     "accept_length": round(sum(s.get("emitted") or 0 for s in specs) / rounds, 3) if rounds else None,
-                     "ngram_accept_length": round(n / sum(copying.rounds(h) for _, h in found), 3) if n else None,
-                     "copied": round(sum(sum(h) for _, h in found) / n, 3) if n else None,
-                     "moved": round(sum(copying.level(sum(h) / max(1, len(h))) != name for _, h in found) / len(found), 3) if found else None}
-    return out
-
-
 def load(corpus: str) -> list[dict]:
     if corpus == "claude-code":
         return claude_code()
@@ -239,10 +214,7 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
                 if left[0] <= 0:
                     return
             b = make(i, visit, task, row)
-            a = speculation.snapshot(url, engine) if n == 1 else None
             r = client.stream(url, b, t0, key)
-            if n == 1:  # alone on the server, a turn's counters are its own
-                r["spec"] = speculation.cell(engine, a, speculation.snapshot(url, engine), [r])
             r.update(item=row["turn_id"], agent=i, turn=k - WARMUP_TURNS, task=task["task_id"],
                      scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=min(row["target_output_tokens"], MAX_TOKENS))
             with lock:
@@ -264,8 +236,6 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
     s = summarize(log, n)
     if s["requests"] < n * t and not s["invalid"]:
         s["invalid"] = [f"{s['requests']} of {n * t} scored turns ran"]
-    if n == 1 and tasks[0]["rows"][0].get("level"):
-        s["levels"] = by_level(tasks, [r for r in log if r["scored"] and not r["error"] and r["chunks"] and metrics.tokens(r)])
     if corpus.startswith("traces:"):
         s["set"] = sessions.set_digest(corpus)
     # over the unscored turns too: the server's counters do not tell them apart

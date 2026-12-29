@@ -65,7 +65,7 @@ import time
 from pathlib import Path
 
 from evals import bench, suite
-from evals.infer_bench import agents, check, client, corpora, metrics, openloop, power, reference, sessions, speculation
+from evals.infer_bench import agents, check, client, copying, corpora, metrics, openloop, power, reference, sessions, speculation
 from evals.infer_bench import spec as specs
 
 WARMUP = "Say hello in one short sentence."
@@ -160,6 +160,7 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
     spec = specs.for_corpus(spec, corpus)
     thinking = corpora.thinking(corpus, spec.thinking)
     sampler = power.Sampler(spec.measure, getattr(args, "engine_pid", None))
+    began = time.time()
     if dispatch.startswith("sessions:"):
         bench.flush(args.url, args.engine)
         with sampler:
@@ -203,6 +204,10 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
                    "spec": speculation.cell(args.engine, before, after, recs)}
         if getattr(args, "reference", None):
             summary = reference.apply(summary, logged, Path(args.reference))
+    if traces := getattr(args, "engine_traces", None):
+        time.sleep(1)  # the engine writes them behind its replies
+        found = copying.traced(Path(traces), began, time.time())
+        summary["copying"] = copying.split(found, copying.think_end(args.url) if thinking == "on" else None)
     if spec.measure:
         summary.update(sampler.summary(summary.get("output_tokens")))
     (cell / "cell.json").write_text(json.dumps(summary, indent=1) + "\n")
@@ -554,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--extra", help="JSON object sent with every request, e.g. an engine's own fields")
     r.add_argument("--logprobs", type=int, metavar="K", help="log every token's top K logprobs (for infer-bench l0 --runs)")
     r.add_argument("--measure", type=csv, help="power,memory: sampled through each cell (nvidia-smi, tegrastats, powermetrics)")
+    r.add_argument("--engine-traces", metavar="DIR", help="where Hibana, started with HIBANA_TRACES=DIR, writes its request "
+                   "traces: accepted length on copied and on new tokens apart (copying.py)")
     r.add_argument("--engine-pid", type=int, help="with --measure memory: also the engine process's resident memory")
     r.add_argument("--engine", default="openai", help="an engine of evals/workloads/bench_v1.json (flush, self-description)")
     r.add_argument("--engine-version", default="", help="the engine's version and configuration, recorded in run.json")
