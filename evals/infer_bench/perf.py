@@ -1,0 +1,182 @@
+"""The performance report of a sized run (`infer-bench run --size quick|full`): the speed table and the frontier.
+
+    sharar-eval infer-bench run --url URL --size quick --engine hibana --engine-version V --out runs/ib/ref
+    sharar-eval infer-bench perf runs/ib/ref                              # the table and the points of one run
+    sharar-eval infer-bench perf runs/ib/x [runs/ib/y ...] --reference runs/ib/ref [--gate GATE]
+
+Speed table: one line per text and context, one request at a time: decode tok/s, seconds to the first token, accepted
+length; the best and the worst line are named, because a headline is usually the best one.
+
+Frontier: a point per number of agents (agents.py), throughput against the interactivity the slowest tenth of turns
+gets. `*` marks the points no other point beats on both. Several runs of one spec are several settings of one engine:
+their frontier takes, at each number of agents, the run that is furthest ahead.
+
+One number: at each number of agents, the reference's seconds for the scored turns over the run's, the same turns
+paired; over the loads, the geometric mean. With N agents always waiting for a reply, throughput and the speed each
+agent sees move together (a point slides along the line throughput = N x speed), so the logarithm of this number is the
+mean distance between the two frontiers along those lines. An area under the curve would also grow by stretching either
+end of the sweep; this cannot, since the loads and turns are the spec's.
+
+Memory: an engine may spend what it likes under MEMORY_CAP_GIB, the same for every engine and for the reference: weights,
+second copies of them, drafter, K/V cache and buffers together, at the peak while the cells run (power.py). A point
+over the cap does not count; one whose memory nobody measured gives a speedup but no score.
+
+`score` is that number when the gate given with --gate passed the configuration, and null otherwise; `speedup` is always
+there. The interval resamples turns within the run: it leaves out what differs from one launch to the next.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+from pathlib import Path
+
+from evals.infer_bench import scorecard
+
+DRAWS = 1000
+MEMORY_CAP_GIB = 110.0  # of a GB10's 121.7: the most an engine has held here is 107, and the system and a client need the rest
+
+
+def text(s: dict) -> str:
+    return f"{s['corpus']} {s['context']}"
+
+
+def table(cells: dict[str, dict]) -> dict:
+    """The speed table's lines, and the names of the fastest and slowest valid ones."""
+    rows = [{"text": text(s), "cell": name, "tok_s": s.get("decode_tps"), "ttft_s": s.get("ttft_p50_s"),
+             "accept_length": (s.get("spec") or {}).get("accept_length"), "invalid": s.get("invalid")}
+            for name, s in cells.items() if s["dispatch"] == "closed:1"]
+    ok = [r for r in rows if r["tok_s"] and not r["invalid"]]
+    best, worst = (f(ok, key=lambda r: r["tok_s"]) if ok else None for f in (max, min))
+    return {"rows": rows, "best": best, "worst": worst}
+
+
+def over(s: dict, cap: float) -> list[str]:
+    held = s.get("engine_memory_gib")
+    return [f"held {held:.1f} GiB, over the {cap:g} GiB cap"] if held and held > cap else []
+
+
+def points(name: str, cells: dict[str, dict], cap: float = MEMORY_CAP_GIB) -> list[dict]:
+    out = [{"run": name, "agents": s["agents"], "tok_s": s["steady_tps"], "interactivity": s["interactivity"],
+            "ttft_p50_s": s["ttft_p50_s"], "turn_p90_s": s["turn_p90_s"], "cached_share": s["cached_share"],
+            "accept_length": (s.get("spec") or {}).get("accept_length"), "repetitive": s["repetitive"],
+            "turns": s["requests"], "memory_gib": s.get("engine_memory_gib"),
+            "invalid": [*(s["invalid"] or []), *over(s, cap)] or None, "cell": key}
+           for key, s in cells.items() if s["dispatch"].startswith("agents:")]
+    return sorted(out, key=lambda p: p["agents"])
+
+
+def mark(pts: list[dict]) -> None:
+    """`frontier` on each point: no other valid point is at least as good on both axes and better on one."""
+    ok = [p for p in pts if not p["invalid"] and p["tok_s"] and p["interactivity"]]
+    for p in pts:
+        a = (p["tok_s"], p["interactivity"])
+        p["frontier"] = p in ok and not any(
+            (b := (q["tok_s"], q["interactivity"])) != a and b[0] >= a[0] and b[1] >= a[1] for q in ok)
+
+
+def seconds(run: Path, cell: str) -> dict[tuple, float]:
+    """Scored turn -> seconds from sending it to its last byte."""
+    with open(run / "cells" / cell / "requests.jsonl") as f:
+        return {(r["agent"], r["turn"], r["item"], r["target"]): r["done"] - r["sent"] for r in map(json.loads, f) if r["scored"]}
+
+
+def speedup(ref: dict[tuple, float], cand: dict[tuple, float], rng: random.Random) -> dict:
+    """Reference seconds over candidate seconds for the same turns, with a 95% interval over turns."""
+    if ref.keys() != cand.keys():
+        raise SystemExit("infer-bench: the runs did not score the same turns")
+    pairs = [(ref[k], cand[k]) for k in sorted(ref)]
+    ratio = lambda ps: sum(a for a, _ in ps) / sum(b for _, b in ps)  # noqa: E731
+    draws = [math.log(ratio(rng.choices(pairs, k=len(pairs)))) for _ in range(DRAWS)]
+    mean = sum(draws) / DRAWS
+    return {"ratio": ratio(pairs), "se": math.sqrt(sum((d - mean) ** 2 for d in draws) / (DRAWS - 1))}
+
+
+def perf(runs: list[Path], reference: Path | None = None, gate: dict | None = None, cap: float = MEMORY_CAP_GIB) -> dict:
+    loaded = {str(run): scorecard.load(run) for run in runs}
+    out = {"runs": [{"run": k, "engine": m["engine"], "engine_version": m.get("engine_version"), "model": m["model"],
+                     "spec_hash": m["spec_hash"], "speed": table(c)} for k, (m, c) in loaded.items()]}
+    pts = [p for k, (_, c) in loaded.items() for p in points(k, c, cap)]
+    mark(pts)
+    out.update(points=pts, memory_cap_gib=cap)
+    if reference is None:
+        return out
+    meta, cells = scorecard.load(reference)
+    if other := [k for k, (m, _) in loaded.items() if m["spec_hash"] != meta["spec_hash"]]:
+        raise SystemExit(f"infer-bench: {other[0]} is another spec than the reference {reference}")
+    loads, reasons = [], []
+    for base in points(str(reference), cells, cap):
+        if base["invalid"]:
+            raise SystemExit(f"infer-bench: the reference's {base['cell']} is invalid: {'; '.join(base['invalid'])}")
+        ref, tried = seconds(reference, base["cell"]), []
+        for p in (p for p in pts if p["agents"] == base["agents"] and p["cell"] == base["cell"]):
+            if p["invalid"]:
+                reasons.append(f"{p['run']} {p['cell']}: {'; '.join(p['invalid'])}")
+                continue
+            tried.append({"run": p["run"], **speedup(ref, seconds(Path(p["run"]), base["cell"]), random.Random(0))})
+        if tried:
+            loads.append({"agents": base["agents"], **max(tried, key=lambda x: x["ratio"])})
+        else:
+            reasons.append(f"{base['cell']}: no valid run")
+    if len(loads) == len(points("", cells)) and loads:
+        log = sum(math.log(x["ratio"]) for x in loads) / len(loads)
+        half = 1.96 * math.sqrt(sum(x["se"] ** 2 for x in loads)) / len(loads)
+        out["speedup"] = {"ratio": math.exp(log), "ci95": [math.exp(log - half), math.exp(log + half)]}
+    else:
+        out["speedup"] = None
+    # every run the frontier draws on has to be the configuration the gate judged
+    badges = {k: scorecard.gate_badge(gate, m) for k, (m, _) in loaded.items()}
+    failed = {k: b for k, b in badges.items() if not b[0].startswith("@")}
+    reasons += [f"{k}: quality {b}: {'; '.join(why)}" for k, (b, why) in failed.items()]
+    unmeasured = sorted({p["run"] for p in pts if p["memory_gib"] is None})
+    reasons += [f"{k}: memory not measured, so the {cap:g} GiB cap is not checked" for k in unmeasured]
+    out.update(reference=str(reference), loads=loads, reasons=reasons,
+               score=out["speedup"]["ratio"] if out["speedup"] and not failed and not unmeasured else None)
+    return out
+
+
+def render(r: dict) -> str:
+    from evals.infer_bench.run import fmt
+    lines = []
+    for x in r["runs"]:
+        t = x["speed"]
+        lines += [f"{x['run']}: {x['engine']} {x['engine_version'] or ''} {x['model']} {x['spec_hash']}", "",
+                  f"{'one request at a time':<24} {'tok/s':>8} {'first token s':>14} {'accepted':>9}"]
+        for row in t["rows"]:
+            note = "INVALID: " + "; ".join(row["invalid"]) if row["invalid"] else "best" if row is t["best"] else "worst" if row is t["worst"] else ""
+            lines.append(f"{row['text']:<24} {fmt(row['tok_s']):>8} {fmt(row['ttft_s'], 2):>14} {fmt(row['accept_length'], 2):>9}  {note}".rstrip())
+        if t["best"]:
+            lines.append(f"best to worst: {t['best']['tok_s'] / t['worst']['tok_s']:.1f}x")
+        lines += ["", f"  {'agents':>6} {'tok/s':>8} {'interactivity':>14} {'first token s':>14} {'turn p90 s':>11} {'accepted':>9} {'cached':>7} {'GiB':>6}"]
+        for p in (p for p in r["points"] if p["run"] == x["run"]):
+            cached = "-" if p["cached_share"] is None else f"{100 * p['cached_share']:.0f}%"
+            lines.append(f"{'*' if p['frontier'] else ' '} {p['agents']:>6} {fmt(p['tok_s']):>8} {fmt(p['interactivity']):>14} "
+                         f"{fmt(p['ttft_p50_s'], 2):>14} {fmt(p['turn_p90_s'], 1):>11} {fmt(p['accept_length'], 2):>9} {cached:>7} {fmt(p['memory_gib']):>6}"
+                         + (f"  INVALID: {'; '.join(p['invalid'])}" if p["invalid"] else ""))
+        lines.append("")
+    if "reference" in r:
+        for x in r["loads"]:
+            lines.append(f"{x['agents']:>4} agents: x{x['ratio']:.3f} the reference" + (f" ({x['run']})" if len(r["runs"]) > 1 else ""))
+        if s := r["speedup"]:
+            lines.append(f"frontier: x{s['ratio']:.3f} the reference [{s['ci95'][0]:.3f}, {s['ci95'][1]:.3f}]")
+        lines.append(f"score: {fmt(r['score'], 3)}" + "".join(f"\n  {w}" for w in r["reasons"]))
+    return "\n".join(lines)
+
+
+def cmd(args) -> int:
+    gate, _ = scorecard.load_gate(args.gate)
+    r = perf([Path(x) for x in args.run], Path(args.reference) if args.reference else None, gate, args.memory_cap)
+    if args.json:
+        Path(args.json).write_text(json.dumps(r, indent=1) + "\n")
+    print(render(r))
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("perf", help="a sized run's speed table and frontier, against a reference run")
+    p.add_argument("run", nargs="+", help="run directories of one spec: settings whose frontier is taken together")
+    p.add_argument("--reference", help="a run of the same spec to measure the frontier against")
+    p.add_argument("--gate", help="a gate result for the configuration; without one there is a speedup but no score")
+    p.add_argument("--memory-cap", type=float, default=MEMORY_CAP_GIB, help="GiB an engine may hold (default %(default)g)")
+    p.add_argument("--json", help="also write the result here")
+    p.set_defaults(fn=cmd)

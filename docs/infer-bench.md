@@ -151,6 +151,50 @@ model and one kind of loss, so check it again on another model, or on an option 
 reasoning has its own measures (surprise, tokens `exact` could not have sampled), which did not tell the last three rows
 apart and decide nothing.
 
+## The performance part
+
+`infer-bench run --size quick|full`, then `infer-bench perf RUN [RUN...] --reference REF [--gate GATE]`. It answers two
+questions: how fast is the engine on each kind of text, and what does it give many agents at once. The first explains
+the second; the second is what an improving agent optimizes.
+
+**The speed table.** One request at a time: decode tok/s, seconds to the first token and accepted length for chat, code,
+math, CPython, RULER v2, MRCR and LongProc, the long ones to 64K (quick) or 256K (full). The best and the worst line
+are named beside each other, since a headline is usually the best one.
+
+**The frontier.** Recorded agent sessions replayed by 1, 4 and 16 agents (full: also 64) in a closed loop, after AgentX:
+agents join 25-75% into a session, wait the recorded tool time and are warmed up first. Each number of agents gives a
+point: output tokens a second over all agents, against the decode rate the slowest tenth of turns stays under. Unlike
+AgentX the text is real and the engine drafts for itself, so accepted length is measured.
+
+**One number.** At each number of agents, the reference's seconds for the scored turns over the run's, turns paired;
+over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
+of them sees, so the logarithm of this number is the mean distance between the two frontiers along those lines. Several
+settings of one engine may be given: at each load the best one counts, which is what a frontier is.
+
+**Memory is a cap, not an axis.** An engine may hold 110 GiB of a GB10's 121.7 at its peak while the cells run, all of
+it together: weights, second copies of them, drafter, K/V cache, buffers. Below the cap memory is free to trade for speed; a point above it does
+not count. It is read from outside, alike for every engine: what the NVIDIA driver charges to each GPU process, plus
+the host memory of the server's processes that the system cannot take back (give `--engine-pid`, the server's top
+process, when it runs in several). The most seen so far is 107 GiB (Flash-Next `fast`). Where the driver does not say, there is a speedup and no score.
+
+**Quality is a gate.** Without a passing `--gate` for the configuration, `score` is null and only `speedup` is printed.
+
+| Way to a higher number | Why it fails |
+|---|---|
+| Write longer or shorter replies | Every turn generates its recorded length; fewer tokens is a failed turn |
+| Report tokens that were not sent | The client counts characters: fewer than the tokens reported is a failed turn |
+| Hold the first token back to raise the decode rate | The number reads whole turns, from sending to the last byte |
+| Serve the easy agents and starve one | Every agent's scored turns count, however long they take, and the others keep working meanwhile |
+| Stretch one end of the curve | The loads are the spec's, each with the same weight |
+| Get easier turns by being faster | The scored turns are fixed before the run |
+| Hold more memory | Free below the cap, not counted above it |
+
+What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; the replay has
+eight sessions, so 16 and 64 agents repeat them (under their own namespaces, from other starting turns); and
+generating past the model's own stop can be easier to draft than what it would have written, so compare a run with
+`--extra '{"ignore_eos": false}'` before trusting accepted length there. The interval covers which turns were drawn, not
+the difference between two launches.
+
 ## Principles
 
 1. **Real text only.** No random-token inputs: a drafter's speed depends on the text it drafts.
@@ -208,6 +252,7 @@ The only run-time choice that changes what the engine sees.
 | Dispatch | Shape | Answers |
 |---|---|---|
 | `isolated` | A fresh prompt per request, the cache flushed (or a nonce) per cell | Speed per corpus and context length |
+| `agents:N/T` | N agents replaying recorded sessions with their tool time, T scored turns each | [The frontier](#the-performance-part) |
 | `closed:N` | N requests in flight; a finished request's slot is refilled at once from the queue | Concurrency scaling |
 | `sessions:S/N` | S open multi-turn conversations, N agents taking turns; idle conversations wait while others run; `sessions:Fx/N` sizes S at F x the cache capacity | Cache behaviour under multi-turn load |
 | `poisson:RATE[/MAX]` | Open-loop arrivals, seeded, at most MAX in flight | Tail latency under load |

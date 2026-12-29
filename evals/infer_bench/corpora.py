@@ -8,6 +8,8 @@ request is drawn from it.
 - ruler: RULER v2's pinned sets (evals/ruler2.py; `sharar-eval ruler2 prepare --length N` makes a missing one), its 12
   tasks interleaved, at 8k / 16k / 32k / 64k / 128k / 256k (257,024 tokens: LENGTHS). Answers are short, so
   these cells are mostly prefill and the start of decode; each item keeps what grading needs.
+- ruler-basic: RULER v2's two basic needle tasks alone, at 1k / 2k / 4k (made here, as `ruler2 prepare` makes them) and
+  from the pinned sets above: one mix of tasks at every length, for a curve of accepted length against context.
 - gsm8k, mgsm, humaneval: graded short corpora, the prompts and caps of evals/accuracy_eval.py (`sharar-eval run`'s
   tasks), items in file order (MGSM: the languages in turn), each request carrying what `infer-bench grade` needs.
 - mbpp, mmlupro, gpqa, ifeval, ifbench, wmt, math500, multilingual, toolcall: evals/infer_bench/graded.py.
@@ -29,8 +31,10 @@ PROMPTS = json.loads((Path(__file__).parents[1] / "workloads" / "short_prompts_v
 SHORT = {name: (PROMPTS.get(name) or decode.WORKLOADS[name][0], decode.WORKLOADS[name][1])
          for name in ("chat", "prose", "code", "math")}
 GRADED = ("gsm8k", "mgsm", "humaneval", *graded.CORPORA)
-LONG = ("ruler", "code-long", "mrcr", "longproc")
+LONG = ("ruler", "ruler-basic", "code-long", "mrcr", "longproc")
 CONTEXTS = {"8k": 8192, "16k": 16384, "32k": 32768, "64k": 65536, "128k": 131072, "256k": 262144}
+BASIC_CONTEXTS = {"1k": 1024, "2k": 2048, "4k": 4096}  # below RULER v2's sets, where only its two basic needle tasks fit
+BASIC_TASKS = ("mk_niah_basic", "mv_niah_basic")
 RULER_CONTEXTS = ("8k", "16k", "32k", "64k", "128k", "256k")
 # Every long corpus's prompt budget. 256k is 5,120 tokens under 262,144, so the prompt, the chat template and the
 # answer fit a 262,144-token window: at the full 262,144, Hibana refused every code-long 256k request (HTTP 400).
@@ -52,6 +56,8 @@ def contexts(corpus: str, wanted: tuple[str, ...]) -> list[str]:
     if corpus == "longproc":
         from evals.infer_bench import longctx
         return longctx.longproc_contexts(wanted)
+    if corpus == "ruler-basic":
+        return [c for c in wanted if c in BASIC_CONTEXTS or c in RULER_CONTEXTS]
     supported = RULER_CONTEXTS if corpus == "ruler" else tuple(CONTEXTS)
     return [c for c in wanted if c in supported]
 
@@ -75,11 +81,11 @@ def pool(corpus: str, context: str) -> list[dict]:
         return [{"id": f"{corpus}:{i}", "content": p, "max_tokens": cap} for i, p in enumerate(prompts)]
     if corpus in GRADED:
         return graded_rows(corpus)
-    if corpus == "ruler":
+    if corpus in ("ruler", "ruler-basic"):
         from evals import ruler2
         return [{"id": r["id"], "content": r["question"], "max_tokens": ruler2.MAX_TOKENS,
                  "grade": {"kind": "ruler2", "match": r["match"], "expected": r["expected"], "group": r["group"]}}
-                for r in ruler_rows(LENGTHS[context])]
+                for r in (ruler_rows(LENGTHS[context]) if corpus == "ruler" else basic_rows(context))]
     if corpus in ("mrcr", "longproc"):
         from evals.infer_bench import longctx
         return longctx.pool(corpus, context)
@@ -141,6 +147,21 @@ def ruler_rows(length: int) -> list[dict]:
     # (reading it whole tripled the peak). Not splitlines: the text holds U+2028.
     with open(path, encoding="utf-8", newline="\n") as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+@lru_cache(maxsize=None)
+def basic_rows(context: str) -> list[dict]:
+    if context not in BASIC_CONTEXTS:
+        return [r for r in ruler_rows(LENGTHS[context]) if r["group"] in BASIC_TASKS]
+    import random
+
+    from tokenizers import Tokenizer
+
+    from evals import long_context, ruler2
+    tok = Tokenizer.from_file(str(long_context.DEFAULT_TOKENIZER))
+    made = {t: ruler2.gen_niah(ruler2.SUBTASKS[t][1], tok, BASIC_CONTEXTS[context], random.Random(42)) for t in BASIC_TASKS}
+    return [{"id": f"{t}:{r['index']}", "group": t, "match": ruler2.SUBTASKS[t][2], **r}
+            for pair in zip(*made.values()) for t, r in zip(BASIC_TASKS, pair)]
 
 
 @lru_cache(maxsize=None)

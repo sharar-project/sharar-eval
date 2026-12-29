@@ -4,6 +4,8 @@
     sharar-eval infer-bench run --url URL --preset speed --corpus code,ruler --context 32k --dispatch closed:1,closed:8 \
         --sampling 1.0,0.95,20 --thinking on --engine hibana --engine-version "main@abc1234 fast" --out runs/ib/x
     sharar-eval infer-bench report runs/ib/x [runs/ib/base]
+    sharar-eval infer-bench run --url URL --size quick --out runs/ib/x            # speed table and load sweep
+    sharar-eval infer-bench perf runs/ib/x --reference runs/ib/ref                # and the frontier against a reference
     sharar-eval infer-bench run --url URL --preset L1 --out runs/ib/l1-cand      # graded corpora, every item once
     sharar-eval infer-bench grade runs/ib/l1-cand                                 # after the run, no server needed
     sharar-eval infer-bench compare runs/ib/l1-base runs/ib/l1-cand               # paired, with a verdict and its power
@@ -47,7 +49,7 @@ sampling (graded.VARIANTS); cell.json records the cell's.
 that share out, given the key or the membership file `infer-bench hidden-ids` writes with it (evals/infer_bench/hidden.py). `scorecard` and `rsi` read the headline cells
 (evals/infer_bench/scorecard.py).
 
-Dispatch: closed:N here, poisson:RATE[/MAX] in openloop.py, sessions:S/N and sessions:Fx/N in sessions.py. With
+Dispatch: closed:N here, agents:N/T in agents.py, poisson:RATE[/MAX] in openloop.py, sessions:S/N and sessions:Fx/N in sessions.py. With
 --reference the guard also checks each cell against the same cell of a run of the same spec (reference.py).
 `--sampling model-card` resolves the checkpoint's generation config into the spec (modelcard.py).
 """
@@ -63,7 +65,7 @@ import time
 from pathlib import Path
 
 from evals import bench, suite
-from evals.infer_bench import check, client, corpora, metrics, openloop, power, reference, sessions, speculation
+from evals.infer_bench import agents, check, client, corpora, metrics, openloop, power, reference, sessions, speculation
 from evals.infer_bench import spec as specs
 
 WARMUP = "Say hello in one short sentence."
@@ -90,14 +92,14 @@ def cells(spec: specs.Spec) -> list[tuple[str, str, str]]:
     out = []
     for corpus in spec.corpus:
         if sessions.is_session_corpus(corpus):
-            out += [(corpus, "replay", d) for d in spec.dispatch if d.startswith("sessions:")]
+            out += [(corpus, "replay", d) for d in spec.dispatch if d.startswith(("sessions:", "agents:"))]
             continue
         if not corpora.known(corpus):
             raise SystemExit(f"infer-bench: unknown corpus {corpus!r} (known: {', '.join([*corpora.SHORT, *corpora.GRADED, *corpora.LONG])})")
         for context in corpora.contexts(corpus, spec.context):
-            out += [(corpus, context, d) for d in spec.dispatch if not d.startswith("sessions:")]
+            out += [(corpus, context, d) for d in spec.dispatch if not d.startswith(("sessions:", "agents:"))]
     if not out:
-        raise SystemExit("infer-bench: no cells: sessions dispatch takes the agent corpora (agent, recorded:<dir>), "
+        raise SystemExit("infer-bench: no cells: sessions and agents dispatch take the agent corpora (agent, recorded:<dir>), "
                          "closed:N the others")
     return out
 
@@ -164,6 +166,12 @@ def run_cell(args, spec: specs.Spec, model: str, tag: str, corpus: str, context:
                        **sessions.run_cell(args.url, model, dataclasses.replace(spec, thinking=thinking), corpus,
                                            dispatch, cell, f"{tag}-{cell.name}", getattr(args, "cache_tokens", None),
                                            engine=args.engine)}
+    elif dispatch.startswith("agents:"):
+        bench.flush(args.url, args.engine)
+        with sampler:
+            summary = {"cell": cell.name, "corpus": corpus, "context": context, "dispatch": dispatch, "thinking": thinking,
+                       **agents.run_cell(args.url, args.api_key, model, spec, corpus, dispatch, cell, f"{tag}-{cell.name}",
+                                         thinking, args.engine)}
     else:
         if dispatch.startswith("poisson:"):
             rate, cap = specs.poisson(dispatch)
@@ -222,7 +230,7 @@ def run(args) -> int:
         from evals.infer_bench import modelcard
         card = modelcard.resolve(args.generation_config, info)
     args.cache_tokens = args.cache_tokens or sessions.capacity(info)
-    spec = specs.build(args.preset, corpus=args.corpus, context=args.context, dispatch=args.dispatch,
+    spec = specs.build(args.preset, args.size, corpus=args.corpus, context=args.context, dispatch=args.dispatch,
                        sampling=card["sampling"] if card else args.sampling, seed=args.seed, thinking=args.thinking,
                        max_tokens=args.max_tokens,
                        requests_per_stream=args.requests_per_stream, min_requests=args.min_requests,
@@ -482,6 +490,9 @@ def list_(args) -> int:
                   f"{power['n']} right/wrong items is detected 80% of the time; "
                   + ", ".join(f"{c} {v:.1f}" for c, v in power["by_corpus"].items())
                   + (f"; data not here: {', '.join(power['missing'])}" if power["missing"] else ""))
+    print("sizes:")
+    for name, p in specs.SIZES.items():
+        print(f"  {name:<10} " + ", ".join(p["cells"]))
     print("corpora:")
     for name, (_, cap) in corpora.SHORT.items():
         print(f"  {name:<10} short prompts, output cap {cap}")
@@ -489,6 +500,7 @@ def list_(args) -> int:
         print(f"  {name:<10} {graded.ABOUT.get(name, 'graded, as sharar-eval run')}; thinking "
               + ("on in every run" if name in graded.VARIANTS else f"{graded.THINKING.get(name, 'off')} unless --thinking"))
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
+    print(f"  {'ruler-basic':<10} RULER v2's two basic needle tasks, also at {', '.join(corpora.BASIC_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
@@ -506,12 +518,16 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="run a spec's cells into a run directory")
     r.add_argument("--url", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--preset", choices=list(specs.PRESETS))
+    what = r.add_mutually_exclusive_group()
+    what.add_argument("--size", choices=list(specs.SIZES), help="the performance part: the speed table and the load sweep, "
+                      "for `infer-bench perf`")
+    what.add_argument("--preset", choices=list(specs.PRESETS))
     r.add_argument("--corpus", type=csv, help="comma-separated corpora (infer-bench list)")
     r.add_argument("--context", type=csv, help="comma-separated contexts for long corpora: 8k,16k,32k,64k,128k,256k; "
                    "longproc: out0.5k,out2k,out8k (all three when none is given)")
     r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight), poisson:RATE[/MAX] (requests a "
-                   "second, at most MAX in flight), sessions:S/N (S open conversations) or sessions:Fx/N (F x the cache)")
+                   "second, at most MAX in flight), sessions:S/N (S open conversations), sessions:Fx/N (F x the cache) or "
+                   "agents:N/T (N agents at work, T scored turns each)")
     r.add_argument("--sampling", help="greedy, model-card (the checkpoint's generation config) or T,top_p,top_k "
                    "(sampled requests carry a seed per item)")
     r.add_argument("--generation-config", help="model-card's source: a generation_config.json, a checkpoint directory "
@@ -598,9 +614,10 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--json", help="also write the result here")
     z.set_defaults(fn=l0_cmd)
     sub.add_parser("list", help="presets and corpora").set_defaults(fn=list_)
-    from evals.infer_bench import core, damage, gate, hidden
+    from evals.infer_bench import core, damage, gate, hidden, perf
     core.add_parser(sub)
     damage.add_parser(sub)
+    perf.add_parser(sub)
     gate.add_parser(sub)
     hidden.add_parser(sub)
     args = ap.parse_args(argv)

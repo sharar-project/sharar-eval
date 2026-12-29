@@ -113,6 +113,22 @@ PRESETS = {
 }
 
 
+def sized(short: tuple[str, ...], contexts: tuple[str, ...], levels: tuple[str, ...], agents: tuple[str, ...], requests: dict) -> dict:
+    return {"corpus": (*short, *LONG_TEXT, "longproc", "agent"), "requests": requests, "measure": ("memory",),
+            "cells": (*(f"{c} short closed:1" for c in short), *(f"{c} {x} closed:1" for c in LONG_TEXT for x in contexts),
+                      *(f"longproc {x} closed:1" for x in levels), *(f"agent replay agents:{a}" for a in agents))}
+
+
+LONG_TEXT = ("code-long", "ruler", "mrcr")
+# `run --size`: the performance part, read by perf.py. The speed table one request at a time, then the load sweep.
+SIZES = {
+    "quick": sized(("chat", "code", "math"), ("8k", "64k"), ("out2k",), ("1/40", "4/16", "16/6"),
+                   {"*": 8, "chat": 16, "code": 16}),
+    "full": sized(("chat", "code", "math"), ("8k", "32k", "128k", "256k"), ("out0.5k", "out2k", "out8k"),
+                  ("1/80", "4/40", "16/16", "64/6"), {"*": 16, "chat": 32, "code": 32, "math": 8}),
+}
+
+
 def requests(spec: "Spec", corpus: str, n: int) -> int | None:
     """Requests in a cell: the spec's count for the corpus, else max(min_requests, N x requests_per_stream). None for
     "all": every item of the cell's pool once."""
@@ -120,8 +136,8 @@ def requests(spec: "Spec", corpus: str, n: int) -> int | None:
     return None if count == "all" else count
 
 
-def build(preset: str | None, **overrides) -> Spec:
-    base = dict(PRESETS[preset]) if preset else {}
+def build(preset: str | None, size: str | None = None, **overrides) -> Spec:
+    base = dict(SIZES[size] if size else PRESETS[preset] if preset else {})
     base.update({k: v for k, v in overrides.items() if v is not None})
     if "corpus" not in base:
         raise SystemExit("infer-bench: give --preset or --corpus")
@@ -138,6 +154,9 @@ def build(preset: str | None, **overrides) -> Spec:
         if d.startswith("sessions:"):
             from evals.infer_bench import sessions
             sessions.parse(d)
+        elif d.startswith("agents:"):
+            from evals.infer_bench import agents
+            agents.parse(d)
         elif d.startswith("poisson:"):
             poisson(d)
         else:
@@ -158,7 +177,7 @@ def concurrency(dispatch: str) -> int:
     """N of `closed:N`: N requests in flight, a finished one's slot refilled at once from the queue."""
     kind, _, n = dispatch.partition(":")
     if kind != "closed" or not n.isdigit() or int(n) < 1:
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N, sessions:S/N or poisson:RATE[/MAX]")
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N, agents:N/T, sessions:S/N or poisson:RATE[/MAX]")
     return int(n)
 
 

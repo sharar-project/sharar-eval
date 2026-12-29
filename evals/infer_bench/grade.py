@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 BINARY = ("number", "humaneval", "mbpp", "choice", "ifeval", "ifbench", "math", "toolcall")
-SCORED = ("ruler", "wmt")  # graded corpora scored 0-100, outside the pooled right/wrong
+SCORED = ("ruler", "ruler-basic", "wmt")  # graded corpora scored 0-100, outside the pooled right/wrong
 CODE = ("humaneval", "mbpp")
 POOLED_FLOOR = -2.0  # points
 DISCORDANT = 0.05  # the share of changed answers a level's power is stated at before a run

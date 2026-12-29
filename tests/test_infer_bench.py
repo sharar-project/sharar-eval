@@ -1176,3 +1176,145 @@ def test_damage_rebuilds_the_replies_and_weighs_them_by_reply(server, tmp_path):
     log.write_text(log.read_text().replace('"prompt_sha256": "', '"prompt_sha256": "0', 1))
     with pytest.raises(SystemExit, match="cannot be made again"):
         damage.jobs(tmp_path / "x")
+
+
+@pytest.fixture
+def replay(tmp_path):
+    """Two recorded sessions of six turns, for the load sweep."""
+    out = tmp_path / "sessions"
+    (out / "traces").mkdir(parents=True)
+    for t in ("a", "b"):
+        rows = [{"turn_id": f"{t}:{i}", "task_id": t, "conversation_idx": i, "recorded_prompt_tokens": 100 * i + 100, "tools": [],
+                 "messages": [{"role": "user", "content": f"task {t}"}] + [{"role": "user", "content": "more"}] * i,
+                 "target_output_tokens": 8, "simulated_tool_delay_ms_after": 1} for i in range(6)]
+        (out / "traces" / f"{t}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (out / "manifest-arm64.json").write_text(json.dumps({"tasks": [{"task_id": t, "trace": f"traces/{t}.jsonl"} for t in "ab"]}))
+    return out
+
+
+def sweep(server, replay, out, *more):
+    assert run.main(["run", "--url", server, "--corpus", f"recorded:{replay},code", "--dispatch", "agents:1/4,agents:3/4,closed:1",
+                     "--requests", "2", "--engine", "hibana", "--out", str(out), *more]) == 0
+    return out
+
+
+def edit_turns(run_dir, change):
+    """Rewrite every load-sweep log of a run with `change(record)` and summarize it again, as another engine's run."""
+    from evals.infer_bench import agents
+    for path in (run_dir / "cells").glob("*agents*/requests.jsonl"):
+        recs = [json.loads(x) for x in path.read_text().splitlines()]
+        for r in recs:
+            change(r)
+            r["fault"] = agents.fault(r, r["target"], True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        cell = path.with_name("cell.json")
+        old = json.loads(cell.read_text())
+        cell.write_text(json.dumps({**old, **agents.summarize(recs, old["agents"])}))
+
+
+def test_the_load_sweep_scores_the_same_turns_in_every_run_and_keeps_every_agent_busy(server, replay, tmp_path):
+    from evals.infer_bench import perf
+    a, b = sweep(server, replay, tmp_path / "a"), sweep(server, replay, tmp_path / "b")
+    logs = [[json.loads(x) for x in (r / "cells/recorded-sessions-replay-agents3x4/requests.jsonl").read_text().splitlines()] for r in (a, b)]
+    scored = [[(r["agent"], r["turn"], r["item"]) for r in log if r["scored"]] for log in logs]
+    assert scored[0] == scored[1] and len(scored[0]) == 12 and [x[1] for x in scored[0]] == [0, 1, 2, 3] * 3
+    last = max(r["sent"] for r in logs[0] if r["scored"])  # no agent stops while another still has scored turns to send
+    assert all(max(r["done"] for r in logs[0] if r["agent"] == i) >= last for i in range(3))
+    r = perf.perf([b], a)
+    assert [p["agents"] for p in r["points"]] == [1, 3] and [x["agents"] for x in r["loads"]] == [1, 3]
+    assert r["score"] is None and r["speedup"]["ratio"] > 0 and "no gate given" in r["reasons"][0]
+    row = r["runs"][0]["speed"]["rows"][0]
+    assert row["text"] == "code short" and row["accept_length"] == pytest.approx(4.0)
+    assert "frontier: x" in perf.render(r)
+
+
+def test_the_frontier_number_follows_the_time_the_same_work_takes(server, replay, tmp_path):
+    import shutil
+
+    from evals.infer_bench import perf
+    ref = sweep(server, replay, tmp_path / "ref")
+    for path in (ref / "cells").glob("*/cell.json"):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "engine_memory_gib": 80.0}))
+
+    def set_time(r):  # 10 s to the first token, then 10 s of decoding
+        r.update(sent=100.0 * r["turn"], chunks=[[100.0 * r["turn"] + 10, 20], [100.0 * r["turn"] + 20, 20]], done=100.0 * r["turn"] + 20)
+    edit_turns(ref, set_time)
+
+    def other(name, change):
+        out = tmp_path / name
+        shutil.copytree(ref, out)
+        edit_turns(out, change)
+        return out
+    at = lambda run_dir: perf.perf([run_dir], ref)["speedup"]  # noqa: E731
+    assert at(other("same", lambda r: None))["ratio"] == pytest.approx(1.0)
+
+    def half(r):
+        s = r["sent"]
+        r.update(chunks=[[s + 5, 20], [s + 10, 20]], done=s + 10)
+    fast = other("fast", half)
+    gate = {"verdict": "passed", "level": "L2", "engine_version": "", "model": "mock-model"}
+    assert at(fast)["ratio"] == pytest.approx(2.0)
+    assert perf.perf([fast], ref, gate)["score"] == pytest.approx(2.0)
+    assert perf.perf([fast], ref, {**gate, "verdict": "rejected"})["score"] is None
+
+    # memory is free to spend up to the cap: over it, or not measured, there is no score
+    assert perf.perf([fast], ref, gate, cap=80.0)["score"] == pytest.approx(2.0)
+    for gib, why in ((100.5, "over the 100 GiB cap"), (None, "memory not measured")):
+        path = other(f"held{gib}", half) / "cells/recorded-sessions-replay-agents3x4/cell.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "engine_memory_gib": gib}))
+        r = perf.perf([path.parents[2]], ref, gate, cap=100.0)
+        assert r["score"] is None and why in " ".join(r["reasons"])
+
+    # holding the text back until it is finished raises the decode rate, not the number
+    held = other("held", lambda r: r["chunks"][0].__setitem__(0, r["done"] - 0.1))
+    r = perf.perf([held], ref)
+    assert r["points"][0]["interactivity"] > 50 and r["speedup"]["ratio"] == pytest.approx(1.0)
+    # an agent left waiting costs its time even when the others gain a little
+    starved = other("starved", lambda r: r.update(done=r["done"] + 100) if r["agent"] == 0 else half(r))
+    assert at(starved)["ratio"] < 1.0
+    # tokens reported but not sent, or a turn cut short, are failures
+    for name, change in (("claims", lambda r: r["usage"].update(completion_tokens=500)), ("cut", lambda r: r["usage"].update(completion_tokens=2))):
+        r = perf.perf([other(name, change)], ref)
+        assert r["speedup"] is None and "turns failed" in r["reasons"][0]
+    # two settings, one ahead at each load: the frontier takes both
+    one = other("one", lambda r: None)
+    shutil.copytree(fast / "cells/recorded-sessions-replay-agents1x4", one / "cells/recorded-sessions-replay-agents1x4", dirs_exist_ok=True)
+    three = other("three", lambda r: None)
+    shutil.copytree(fast / "cells/recorded-sessions-replay-agents3x4", three / "cells/recorded-sessions-replay-agents3x4", dirs_exist_ok=True)
+    r = perf.perf([one, three], ref)
+    assert r["speedup"]["ratio"] == pytest.approx(2.0) and at(one)["ratio"] == pytest.approx(2 ** 0.5)
+    assert [p["frontier"] for p in r["points"] if p["agents"] == 3] == [False, True]
+
+
+def test_engine_memory_adds_the_gpu_processes_and_what_the_server_started(tmp_path, monkeypatch):
+    from evals.infer_bench import power
+    proc = tmp_path / "proc"
+    for pid, parent, anon in ((10, 1, 1024), (11, 10, 2048), (12, 11, 1024), (99, 1, 4096)):  # 99 is not the server's
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "stat").write_text(f"{pid} (a (b) c) S {parent} 0 0")
+        (proc / str(pid) / "status").write_text(f"RssAnon:\t{anon * 1024} kB\nRssFile:\t9999999 kB\nRssShmem:\t0 kB\n")
+    (proc / "meminfo").write_text("MemTotal: 100 kB\nMemAvailable: 50 kB\n")
+    monkeypatch.setattr(power, "gpu_processes", lambda: {12: 90 * 1024.0})
+    for pid, gib in ((10, 94.0), (None, 91.0)):
+        with power.Sampler(("memory",), pid, platform=False, proc=proc) as s:
+            time.sleep(0.05)
+        assert s.summary(None)["engine_memory_gib"] == gib and s.summary(None)["gpu_processes"] == 1
+
+
+def test_sizes_name_cells_their_corpora_have():
+    for size in spec.SIZES:
+        plan = run.cells(spec.build(None, size))
+        assert len(set(plan)) == len(plan) and {d.split(":")[0] for _, _, d in plan} == {"closed", "agents"}
+    for bad in ("agents:4", "agents:0/4", "agents:4/0"):
+        with pytest.raises(SystemExit):
+            spec.build("smoke", dispatch=(bad,))
+
+
+def test_ruler_basic_is_one_mix_of_tasks_at_every_length():
+    from evals.infer_bench import corpora
+    try:
+        rows = {c: corpora.pool("ruler-basic", c) for c in ("1k", "4k", "8k")}
+    except (SystemExit, ImportError, FileNotFoundError):
+        pytest.skip("RULER v2's sets are not on this machine")
+    assert all([r["id"] for r in v] == [r["id"] for r in rows["1k"]] for v in rows.values())
+    assert {r["grade"]["group"] for r in rows["1k"]} == set(corpora.BASIC_TASKS)

@@ -9,6 +9,12 @@ Sources, the first present on the machine:
 - macOS: `powermetrics -i 200 --samplers cpu_power,gpu_power` (combined CPU, GPU and ANE power; needs root).
 With `--engine-pid`, the engine process's resident memory (/proc/PID/status VmRSS) is sampled too. Energy is the
 trapezoid integral of the power samples over the cell; a source that is missing gives "not exposed" (None).
+
+`engine_memory_gib` is what the engine itself held at its peak, read alike for every engine on an NVIDIA machine: what
+the driver charges to each process computing on the GPU (weights, extra copies, drafter, K/V cache, graphs, buffers; a
+GB10 reports this per process though not in total), plus the unshared and shared host memory of those processes and,
+with --engine-pid (the server's top process), of that process and all it started. File pages are left out: the system
+takes them back. Any other program on the GPU is counted too, so `gpu_processes` says how many there were.
 """
 from __future__ import annotations
 
@@ -61,6 +67,39 @@ def rss_mb(status: str) -> float | None:
     return int(m.group(1)) / 1024 if m else None
 
 
+def host_mb(status: str) -> float:
+    """Resident memory the system cannot take back: anonymous and shared pages, not file pages."""
+    return sum(int(x) for x in re.findall(r"^Rss(?:Anon|Shmem):\s+(\d+) kB", status, re.M)) / 1024
+
+
+def descendants(proc: Path, root: int) -> set[int]:
+    children: dict[int, list[int]] = {}
+    for p in proc.glob("[0-9]*/stat"):
+        try:
+            children.setdefault(int(p.read_text().rpartition(")")[2].split()[1]), []).append(int(p.parent.name))
+        except (OSError, IndexError, ValueError):  # it ended meanwhile
+            continue
+    out, todo = set(), [root]
+    while todo:
+        out.add(pid := todo.pop())
+        todo += [c for c in children.get(pid, []) if c not in out]
+    return out
+
+
+GPU_PROCESSES = ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
+
+
+def gpu_processes() -> dict[int, float] | None:
+    """MiB the driver charges to each process computing on the GPU; None where it does not say."""
+    try:
+        text = subprocess.run(GPU_PROCESSES, capture_output=True, text=True, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = [line.split(",") for line in text.splitlines() if line.strip()]
+    got = {int(pid): number(mb) for pid, mb in rows}
+    return None if None in got.values() else got
+
+
 def source() -> tuple[str, list[str], callable] | None:
     """The platform's sampler: (name, command, line parser), or None."""
     if shutil.which("nvidia-smi"):
@@ -91,6 +130,8 @@ class Sampler:
         self.device_mb: list[float] = []
         self.system_mb: list[float] = []
         self.rss: list[float] = []
+        self.engine_mb: list[float] = []
+        self.gpu_pids: set[int] = set()
         self.stop = threading.Event()
         self.threads: list[threading.Thread] = []
         self.process = None
@@ -105,6 +146,7 @@ class Sampler:
                 self.process = None
         if "memory" in self.measure and (self.proc / "meminfo").exists():
             self.threads.append(threading.Thread(target=self.poll_proc, daemon=True))
+            self.threads.append(threading.Thread(target=self.poll_engine, daemon=True))
         for t in self.threads:
             t.start()
         return self
@@ -142,6 +184,19 @@ class Sampler:
             if self.stop.wait(INTERVAL_MS / 1000):
                 return
 
+    def poll_engine(self) -> None:
+        while gpu := gpu_processes():
+            total = sum(gpu.values())
+            for pid in set(gpu) | (descendants(self.proc, self.pid) if self.pid else set()):
+                try:
+                    total += host_mb((self.proc / str(pid) / "status").read_text())
+                except OSError:  # another user's container, or gone
+                    pass
+            self.engine_mb.append(total)
+            self.gpu_pids |= set(gpu)
+            if self.stop.wait(1.0):
+                return
+
     def summary(self, output_tokens: int | None) -> dict:
         out = {}
         if "power" in self.measure:
@@ -155,5 +210,7 @@ class Sampler:
             peak, where = ((max(self.device_mb), self.platform[0]) if self.device_mb
                            else (max(self.system_mb), "system") if self.system_mb else (None, None))
             out.update(peak_memory_mb=round(peak, 1) if peak is not None else None, memory_source=where,
-                       peak_rss_mb=round(max(self.rss), 1) if self.rss else None)
+                       peak_rss_mb=round(max(self.rss), 1) if self.rss else None,
+                       engine_memory_gib=round(max(self.engine_mb) / 1024, 2) if self.engine_mb else None,
+                       gpu_processes=len(self.gpu_pids) or None)
         return out
