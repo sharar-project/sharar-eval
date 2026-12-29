@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import threading
@@ -1317,7 +1318,7 @@ def test_sizes_name_cells_their_corpora_have():
     for size in spec.SIZES:
         plan = run.cells(spec.build(None, size))
         assert len(set(plan)) == len(plan) and {d.split(":")[0] for _, _, d in plan} == {"closed", "agents"}
-    for bad in ("agents:4", "agents:0/4", "agents:4/0"):
+    for bad in ("agents:4", "agents:0/4", "agents:4/0", "agents:4/3q"):
         with pytest.raises(SystemExit):
             spec.build("smoke", dispatch=(bad,))
 
@@ -1522,3 +1523,46 @@ def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypa
                            tokens=240_000, hours=1)
     assert gather.record(project, args, {"model": "m", "user_model": "m"})["end"] == end
     assert room == [32000, min(32000, (262_144 - size + 10_000) // 2)]
+
+
+def test_fixed_turns_are_the_same_at_every_load_and_never_cached(server, tmp_path):
+    from evals.infer_bench import agents, sessions
+    out = tmp_path / "set"
+    out.mkdir()
+    tasks = []
+    for j in range(6):
+        messages, rows = [{"role": "system", "content": "You code."}, {"role": "user", "content": f"task {j}"}], []
+        for i in range(12):
+            rows.append({"turn_id": f"{j}:{i}", "upto": len(messages), "recorded_prompt_tokens": 100 * (i + 1), "target_output_tokens": 20})
+            messages += [{"role": "assistant", "content": f"said {i}", "reasoning_content": f"thought {i}"}, {"role": "user", "content": f"result {i}"}]
+        tasks.append({"task_id": f"s{j}", "tools": [], "messages": messages, "rows": rows})
+    text = "".join(json.dumps(t) + "\n" for t in tasks)
+    (out / "sessions.jsonl").write_text(text)
+    (out / "manifest.json").write_text(json.dumps({"sha256": hashlib.sha256(text.encode()).hexdigest()}))
+    assert sessions.set_digest(f"traces:{out}")
+
+    picks = agents.quarters(tasks[0], 0)
+    assert [(100 * (i + 1) - 1) // 300 for i in picks] == [0, 1, 2, 3] and picks == agents.quarters(tasks[0], 0)
+    for n, k in ((1, 2), (1, 4), (4, 4), (6, 4)):
+        plan = agents.rounds(6, n, k, 0)
+        scored = [(j, q) for r in plan for j, q, s in r if s]
+        assert len(scored) == len(set(scored)) == 6 * k and all(len({j for j, _, _ in r}) == n for r in plan)
+    # the turn before stays as it was, so its text is cached; what follows it is not
+    own = agents.marked(tasks[0], 5, "ab")
+    assert own["messages"][:10] == tasks[0]["messages"][:10] and own["messages"][10]["reasoning_content"] == "[ab] thought 4"
+    assert tasks[0]["messages"][10]["content"] == "said 4" and own["messages"][10]["content"] == "[ab] said 4"
+
+    turns = {}
+    assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2q,agents:1/4q,agents:4/4q", "--engine", "hibana",
+                     "--out", str(tmp_path / "run")]) == 0
+    for p in (tmp_path / "run" / "cells").glob("*/cell.json"):
+        cell = json.loads(p.read_text())
+        recs = [json.loads(line) for line in (p.parent / "requests.jsonl").read_text().splitlines()]
+        turns[cell["dispatch"]] = {r["item"] for r in recs if r["scored"]}
+        assert cell["requests"] == len(turns[cell["dispatch"]]) and not any("scored turns ran" in w for w in cell["invalid"] or [])
+    assert turns["agents:1/4q"] == turns["agents:4/4q"] > turns["agents:1/2q"] and len(turns["agents:1/2q"]) == 12
+    with pytest.raises(SystemExit, match="7 agents need as many sessions"):
+        run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:7/4q", "--engine", "hibana", "--out", str(tmp_path / "no")])
+    sp = spec.build(None, corpus="code", sampling="model-card:min_p=0.005,temperature=1.0,top_p=1.0")
+    b = agents.body(sp, "m", tasks[0], tasks[0]["rows"][5], "ns ", "on")
+    assert (b["min_p"], b["top_p"]) == (0.005, 1.0) and "top_k" not in b

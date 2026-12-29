@@ -180,7 +180,7 @@ def concurrency(dispatch: str) -> int:
     """N of `closed:N`: N requests in flight, a finished one's slot refilled at once from the queue."""
     kind, _, n = dispatch.partition(":")
     if kind != "closed" or not n.isdigit() or int(n) < 1:
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N, agents:N/T, sessions:S/N or poisson:RATE[/MAX]")
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not closed:N, agents:N/T, agents:N/Kq, sessions:S/N or poisson:RATE[/MAX]")
     return int(n)
 
 

@@ -1,4 +1,5 @@
-"""The load sweep: `agents:N/T` keeps N coding agents working at once and scores T turns of each.
+"""The load sweep: `agents:N/T` keeps N coding agents working at once and scores T turns of each; `agents:N/Kq` scores
+the same K turns of every session at any N.
 
 After AgentX (InferenceX's agentic benchmark): agent sessions replayed as a closed loop, each agent joining 25-75% into
 a session and warmed up before anything counts. Unlike AgentX the text is real and the engine drafts for itself, so
@@ -21,6 +22,13 @@ The work is still fixed, so neither the length of the replies nor a faster engin
 - a cell is charged for the recorded replies: `work_s` = the seconds waited for first tokens + the recorded tokens x the
   seconds a token took after the first one, pooled over the scored turns.
 
+`agents:N/Kq` compares loads, and sessions, on fixed turns (K 4, 2 or 1). Every session has four, one drawn from each
+quarter of its final context; K below 4 takes K of them, in turn over the sessions. N agents take N sessions at a time (never more agents than
+sessions: two on one would share its cache). For each of their turns, the conversation up to the reply before it is
+loaded into the cache by all N first; then they start together, each with up to STAGGER_TOKENS of the turn before, unscored,
+so that the scored ones do not all begin at once, and an agent that is done goes on with its session, unscored, until the last
+one is. What a turn adds to the cached text is marked with the round's name, so no other round has loaded it.
+
 A cell gives a point of the frontier, on AgentX's axes:
 - tok_s: N x the recorded tokens / work_s, the output rate over all agents;
 - interactivity: the decode rate the slowest tenth of the turns stays under (turns of at least RATE_TOKENS).
@@ -41,8 +49,10 @@ from pathlib import Path
 
 from evals import agent_replay
 from evals.infer_bench import client, copying, hidden, metrics, sessions, speculation
+from evals.infer_bench import spec as specs
 
-SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}  # the publishers' settings for the models served here
+SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}  # Qwen's; another model's own with --sampling model-card
+STAGGER_TOKENS = 512
 MAX_TOKENS = 8192  # a reply's cap; a recorded length counts up to it (the longest are over 17,000)
 WARMUP_TURNS = 1
 PRIMERS = 8  # primed at once: enough to fill the cache soon, few enough for an engine that queues little
@@ -52,13 +62,18 @@ CLAUDE_CODE = {"sessions": 64, "turns": 30, "tokens": (60_000, 250_000)}
 
 
 def parse(dispatch: str) -> tuple[int, int]:
-    """N and T of `agents:N/T`."""
+    """N and T of `agents:N/T`, or N and K of `agents:N/Kq`."""
     try:
-        n, t = (int(x) for x in dispatch.removeprefix("agents:").split("/"))
-        assert dispatch.startswith("agents:") and n >= 1 and t >= 1
+        n, t = (int(x) for x in dispatch.removeprefix("agents:").removesuffix("q").split("/"))
+        assert dispatch.startswith("agents:") and n >= 1 and t >= 1 and (t in (1, 2, 4) or not fixed(dispatch))
         return n, t
     except (ValueError, AssertionError):
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T (N agents, T scored turns each)") from None
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T (N agents, T scored turns each) or agents:N/Kq "
+                         "(K = 1, 2 or 4 fixed turns of every session)") from None
+
+
+def fixed(dispatch: str) -> bool:
+    return dispatch.endswith("q")
 
 
 def claude_code() -> list[dict]:
@@ -128,10 +143,45 @@ def turns_of(tasks: list[dict], agent: int, seed: int):
         visit += 1
 
 
+def quarters(task: dict, seed: int) -> list[int]:
+    """One row from each quarter of the session's final context, never the first row: it has no turn before it."""
+    at = [r["recorded_prompt_tokens"] for r in task["rows"]]
+    rng, out = random.Random(f"{seed}:{task['task_id']}"), []
+    if len(at) < 2:
+        raise SystemExit(f"infer-bench: session {task['task_id']} has one turn, and fixed turns need the one before")
+    for q in range(4):
+        low, high = q * at[-1] / 4, (q + 1) * at[-1] / 4
+        inside = [i for i in range(1, len(at)) if low < at[i] <= high]
+        out.append(rng.choice(inside) if inside else min(range(1, len(at)), key=lambda i: abs(at[i] - (low + high) / 2)))
+    return out
+
+
+def rounds(sessions: int, n: int, k: int, seed: int) -> list[list[tuple[int, int, bool]]]:
+    """What the N agents do together: (session, quarter, scored) each. The quarters are mixed within a round, and the last
+    sessions share theirs with some that are done, unscored, so that every round has N agents."""
+    order = list(range(sessions))
+    random.Random(f"{seed}:order").shuffle(order)
+    out = []
+    for at in range(0, sessions, n):
+        block = [(order[(at + i) % sessions], at + i < sessions) for i in range(n)]
+        out += [[(j, (r * 4 // k + at + i) % 4, scored) for i, (j, scored) in enumerate(block)] for r in range(k)]
+    return out
+
+
+def marked(task: dict, row: int, name: str) -> dict:
+    """The session with `name` in the reply before `row`, the first text that turn adds to what is cached."""
+    at, messages = task["rows"][row - 1]["upto"], list(task["messages"])
+    m = messages[at]
+    messages[at] = {**m, "content": f"[{name}] {m.get('content') or ''}",
+                    **({"reasoning_content": f"[{name}] {m['reasoning_content']}"} if m.get("reasoning_content") else {})}
+    return {**task, "messages": messages}
+
+
 def body(spec, model: str, task: dict, row: dict, ns: str, thinking: str) -> dict:
     messages = row["messages"] if "messages" in row else task["messages"][:row["upto"]]
     seed = int.from_bytes(hashlib.sha256(f"{spec.seed}:{row['turn_id']}".encode()).digest()[:4], "big")
-    b = {"model": model, "messages": agent_replay.isolate(messages, ns), "max_tokens": MAX_TOKENS, **SAMPLING, "seed": seed}
+    b = {"model": model, "messages": agent_replay.isolate(messages, ns), "max_tokens": MAX_TOKENS,
+         **(SAMPLING if spec.sampling == "greedy" else specs.sampling(spec.sampling)), "seed": seed}
     if thinking in ("on", "off"):
         b["chat_template_kwargs"] = {"enable_thinking": thinking == "on"}
     if tools := row.get("tools") or task.get("tools"):
@@ -195,8 +245,12 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
                           spec.split, hidden.key(), f"{corpus} sessions")
     if not tasks:
         raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
-    plans = [turns_of(tasks, i, spec.seed) for i in range(n)]
     fields = speculation.request_fields(engine)
+    if fixed(dispatch):
+        before, t0 = speculation.snapshot(url, engine), time.monotonic()
+        log = fixed_turns(url, key, model, spec, tasks, n, t, tag, thinking, fields, t0)
+        return finish(cell, corpus, engine, url, before, log, n, t * len(tasks))
+    plans = [turns_of(tasks, i, spec.seed) for i in range(n)]
     make = lambda i, visit, task, row: {**body(spec, model, task, row, agent_replay.namespace(random.Random(f"{tag}:{i}:{visit}")),  # noqa: E731
                                          thinking), **fields}
     with ThreadPoolExecutor(min(n, PRIMERS)) as pool:
@@ -229,13 +283,81 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
         th.start()
     for th in threads:
         th.join()
+    return finish(cell, corpus, engine, url, before, log, n, n * t)
+
+
+def fixed_turns(url: str, key: str | None, model: str, spec, tasks: list[dict], n: int, k: int, tag: str, thinking: str,
+                fields: dict, t0: float) -> list[dict]:
+    if n > len(tasks):
+        raise SystemExit(f"infer-bench: {n} agents need as many sessions, and there are {len(tasks)}")
+    if any("messages" not in t for t in tasks):
+        raise SystemExit("infer-bench: fixed turns need claude-code or traces:SET sessions")
+    picks, log, lock = [quarters(t, spec.seed) for t in tasks], [], threading.Lock()
+
+    def make(task: dict, row: dict, visit: str = "") -> dict:
+        ns = agent_replay.namespace(random.Random(f"{tag}:{task['task_id']}{visit}"))
+        return {**body(spec, model, task, row, ns, thinking), **fields}
+
+    for number, seats in enumerate(rounds(len(tasks), n, k, spec.seed)):
+        with ThreadPoolExecutor(min(n, PRIMERS)) as pool:
+            def prime(seat: tuple) -> str | None:
+                task = tasks[seat[0]]
+                return client.stream(url, {**make(task, task["rows"][picks[seat[0]][seat[1]] - 1]), "max_tokens": 1}, t0, key)["error"]
+            if errors := [e for e in pool.map(prime, seats) if e]:
+                if number == 0:
+                    raise SystemExit(f"infer-bench: {len(errors)} of {n} agents could not start: {errors[0]}")
+        left, over = [sum(s for _, _, s in seats)], threading.Event()
+
+        def agent(i: int) -> None:
+            j, quarter, scored = seats[i]  # noqa: B023  the threads end within the round
+            row = picks[j][quarter]
+            own = marked(tasks[j], row, hashlib.sha256(f"{tag}:{number}".encode()).hexdigest()[:8])  # noqa: B023
+
+            def send(step: int, task: dict, r: dict, b: dict) -> None:
+                counts = scored and step == 0
+                rec = client.stream(url, b, t0, key, stop=None if counts else over)  # noqa: B023
+                rec.update(item=r["turn_id"], agent=i, turn=number, step=step, task=task["task_id"], scored=counts,  # noqa: B023
+                           target=min(r["target_output_tokens"], MAX_TOKENS))
+                with lock:
+                    log.append(rec)
+                    left[0] -= counts  # noqa: B023
+                    if left[0] <= 0:  # noqa: B023
+                        over.set()  # noqa: B023
+            if n > 1:
+                r = tasks[j]["rows"][row - 1]
+                send(-1, tasks[j], r, {**make(tasks[j], r), "max_tokens": random.Random(f"{spec.seed}:{number}:{i}").randint(1, STAGGER_TOKENS)})  # noqa: B023
+            step = 0
+            for r in own["rows"][row:]:
+                if step and over.is_set():  # noqa: B023
+                    return
+                send(step, own, r, make(own, r))
+                step += 1
+            while not over.is_set():  # noqa: B023  the session is over: another one, from its start
+                other = tasks[(j + step) % len(tasks)]
+                for r in other["rows"]:
+                    if over.is_set() or step > 1000:  # noqa: B023
+                        return
+                    send(step, other, r, make(other, r, f":{number}:{i}"))  # noqa: B023
+                    step += 1
+
+        threads = [threading.Thread(target=agent, args=(i,), daemon=True) for i in range(n)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        if sum(bool(r["error"]) for r in log) > max(4, n):
+            break  # a broken engine: the missing turns make the cell invalid
+    return log
+
+
+def finish(cell: Path, corpus: str, engine: str, url: str, before: dict | None, log: list[dict], n: int, expected: int) -> dict:
     after = speculation.snapshot(url, engine)
-    log.sort(key=lambda r: (r["agent"], r["turn"]))
+    log.sort(key=lambda r: (r["agent"], r["turn"], r.get("step", 0)))
     with open(cell / "requests.jsonl", "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in log)
     s = summarize(log, n)
-    if s["requests"] < n * t and not s["invalid"]:
-        s["invalid"] = [f"{s['requests']} of {n * t} scored turns ran"]
+    if s["requests"] < expected:
+        s["invalid"] = [f"{s['requests']} of {expected} scored turns ran", *(s["invalid"] or [])]
     if corpus.startswith("traces:"):
         s["set"] = sessions.set_digest(corpus)
     # over the unscored turns too: the server's counters do not tell them apart

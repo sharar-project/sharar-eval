@@ -25,7 +25,8 @@ second copies of them, drafter, K/V cache and buffers together, at the peak whil
 over the cap does not count; one whose memory nobody measured gives a speedup but no score.
 
 `score` is that number when the gate given with --gate passed the configuration, and null otherwise; `speedup` is always
-there. The interval resamples turns within the run: it leaves out what differs from one launch to the next.
+there. The interval resamples sessions (turns where a load scores fewer than MIN_SESSIONS): it leaves out what differs from
+one launch to the next.
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from pathlib import Path
 from evals.infer_bench import agents, scorecard
 
 DRAWS = 1000
+MIN_SESSIONS = 8
 MEMORY_CAP_GIB = 110.0  # of a GB10's 121.7: the most an engine has held here is 107, and the system and a client need the rest
 
 
@@ -85,16 +87,21 @@ def mark(pts: list[dict]) -> None:
 def turns(run: Path, cell: str) -> dict[tuple, dict]:
     """Scored turn -> what it adds to the charge (agents.timing)."""
     with open(run / "cells" / cell / "requests.jsonl") as f:
-        return {(r["agent"], r["turn"], r["item"], r["target"]): agents.timing(r) for r in map(json.loads, f) if r["scored"]}
+        return {(r["agent"], r["turn"], r["item"], r["target"]): {**agents.timing(r), "task": r["task"]} for r in map(json.loads, f) if r["scored"]}
 
 
 def speedup(ref: dict[tuple, dict], cand: dict[tuple, dict], rng: random.Random) -> dict:
-    """Reference seconds over candidate seconds for the same work, with a 95% interval over turns."""
+    """Reference seconds over candidate seconds for the same work, and the standard error of its logarithm: over sessions,
+    whose turns are not independent, or over turns where there are fewer than MIN_SESSIONS of them."""
     if ref.keys() != cand.keys():
         raise SystemExit("infer-bench: the runs did not score the same turns")
     pairs = [(ref[k], cand[k]) for k in sorted(ref)]
     ratio = lambda ps: agents.work([a for a, _ in ps]) / agents.work([b for _, b in ps])  # noqa: E731
-    draws = [math.log(ratio(rng.choices(pairs, k=len(pairs)))) for _ in range(DRAWS)]
+    by: dict[str, list] = {}
+    for p in pairs:
+        by.setdefault(p[0]["task"], []).append(p)
+    units = list(by.values()) if len(by) >= MIN_SESSIONS else [[p] for p in pairs]
+    draws = [math.log(ratio([p for u in rng.choices(units, k=len(units)) for p in u])) for _ in range(DRAWS)]
     mean = sum(draws) / DRAWS
     written = [sum(t["tokens"] for t in side) for side in zip(*pairs)]
     return {"ratio": ratio(pairs), "length": written[1] / written[0], "se": math.sqrt(sum((d - mean) ** 2 for d in draws) / (DRAWS - 1))}

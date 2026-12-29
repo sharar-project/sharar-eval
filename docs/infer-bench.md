@@ -172,6 +172,16 @@ Qwen3.8-Flash-Next with thinking on: a median of 70 turns, ending at 91K tokens 
 are about 60K tokens at the median, their replies about 330. Turns run as the model would answer them: thinking on, sampled at the publishers' settings,
 stopping by themselves.
 
+**The same turns at every load.** `agents:N/4q` scores four fixed turns of every session, one from each quarter of its
+context, whatever N is; `agents:1/2q` takes two of those four, for a load that would take too long. The conversation before a turn is
+loaded into the cache first, and nothing of the turn itself is: its new text carries a mark of its own. N agents then start
+together, a little apart, and keep working until the round's last scored turn is done. There are never more agents than
+sessions. This is for comparing loads, sets of sessions or launches; `agents:N/T` stays the cheaper choice for an engine
+against its reference.
+
+Agents sample as Qwen's models are meant to (temperature 1, top_p 0.95, top_k 20). For another model give `--sampling
+model-card`, which takes its own settings from its generation config.
+
 **Copying or writing.** A drafter gains most where a reply repeats its context, and an n-gram lookup gets that without a
 model. Where the engine reports its draft rounds (Hibana's traces: start it with `HIBANA_TRACES=DIR`, run with
 `--engine-traces DIR`), the one-agent line is followed by the accepted length on copied tokens and on new ones, for

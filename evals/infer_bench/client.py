@@ -9,8 +9,9 @@ import time
 import urllib.request
 
 
-def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: float = 3600) -> dict:
-    """Times are seconds since t0 (time.monotonic()), so a cell's requests share one clock."""
+def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: float = 3600, stop=None) -> dict:
+    """Times are seconds since t0 (time.monotonic()), so a cell's requests share one clock. Once `stop` (an Event) is set the
+    connection is closed at the next chunk."""
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -22,6 +23,8 @@ def stream(url: str, body: dict, t0: float, key: str | None = None, timeout: flo
         req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(), headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             for raw in r:
+                if stop is not None and stop.is_set():
+                    break
                 line = raw.decode().strip()
                 if not line.startswith("data:") or line == "data: [DONE]":
                     continue

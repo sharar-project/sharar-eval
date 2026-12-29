@@ -535,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
                    "longproc: out0.5k,out2k,out8k (all three when none is given)")
     r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight), poisson:RATE[/MAX] (requests a "
                    "second, at most MAX in flight), sessions:S/N (S open conversations), sessions:Fx/N (F x the cache) or "
-                   "agents:N/T (N agents at work, T scored turns each)")
+                   "agents:N/T (N agents at work, T scored turns each), agents:N/Kq (K fixed turns of every session)")
     r.add_argument("--sampling", help="greedy, model-card (the checkpoint's generation config) or T,top_p,top_k "
                    "(sampled requests carry a seed per item)")
     r.add_argument("--generation-config", help="model-card's source: a generation_config.json, a checkpoint directory "
