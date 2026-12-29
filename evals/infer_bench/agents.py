@@ -1,27 +1,36 @@
 """The load sweep: `agents:N/T` keeps N coding agents working at once and scores T turns of each.
 
-After AgentX (InferenceX's agentic benchmark): recorded agent sessions replayed as a closed loop, each agent starting
-25-75% into a session, waiting its recorded tool time between turns, warmed up before anything counts. Unlike AgentX
-the text is the recorded text and the engine drafts for itself, so the accepted length is measured, not assumed.
+After AgentX (InferenceX's agentic benchmark): agent sessions replayed as a closed loop, each agent joining 25-75% into
+a session and warmed up before anything counts. Unlike AgentX the text is real and the engine drafts for itself, so
+the accepted length is measured, not assumed.
 
-The work is fixed, so a faster engine is not handed other turns than a slower one:
+Sessions (corpus `claude-code`): 64 Claude Code sessions of NVIDIA's Open-SWE-Traces (CC-BY-4.0), one repository each
+under a permissive licence, at least 30 turns and 60K to 250K tokens long, written by Qwen3.8-Flash-Next with thinking
+on. Every one of up to 64 agents has its own. They hold one request from a person and no tool times, so an agent sends
+its next turn at once: more load than a person's session gives. `agent` and `recorded:DIR` replays work too, with the
+tool times they recorded.
+
+A turn is answered as the model would: thinking on, SAMPLING, stopping by itself. Forcing the recorded length instead
+wrote about half the text past the model's own stop (54% on Flash-Next, 42% on Muse, over 80 turns of `agent`), and a
+drafter is not measured on that.
+
+The work is still fixed, so neither the length of the replies nor a faster engine changes it:
 - agent i replays the same sessions from the same turn in every run of a spec, and its first T turns after one warm-up
-  turn are the scored ones;
-- each turn generates its recorded output length (`ignore_eos`), so a longer or shorter reply changes nothing;
-- an agent that is done keeps sending unscored turns until the last one is, so every scored turn runs beside N - 1
-  others, and an agent the engine starves makes the cell longer instead of dropping out of it.
+  turn are the scored ones; an agent that is done keeps sending unscored turns until the last one is, so an agent the
+  engine starves makes the cell longer instead of dropping out of it;
+- a cell is charged for the recorded replies: `work_s` = the seconds waited for first tokens + the recorded tokens x the
+  seconds a token took after the first one, pooled over the scored turns.
 
 A cell gives a point of the frontier, on AgentX's axes:
-- tok_s: output tokens a second over all agents, N x the scored tokens / the seconds the agents took for them;
-- interactivity: the decode rate the slowest tenth of the turns stays under (p10 of (tokens - 1) / (last - first)).
-Decode rate alone can be raised by holding the first token back, so the comparison (perf.py) reads whole turns: `busy_s`,
-the seconds from sending each scored turn to its last byte, summed.
-
-The replay has 8 sessions: past 8 agents the same sessions run again, each agent under its own namespace (nothing is
-shared between them) and from its own starting turn.
+- tok_s: N x the recorded tokens / work_s, the output rate over all agents;
+- interactivity: the decode rate the slowest tenth of the turns stays under (turns of at least RATE_TOKENS).
+`reply_ratio`, the tokens written over the recorded ones, is shown beside them: replies that grow cost a user time that
+the charge leaves out. Holding a first token back moves decoding into the wait, which the charge counts whole; it can
+gain no more than the replies fall short of the recorded ones.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import statistics
@@ -33,9 +42,13 @@ from pathlib import Path
 from evals import agent_replay
 from evals.infer_bench import client, hidden, metrics, sessions, speculation
 
-SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}  # agentperf-local's, as sessions cells use
+SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}  # the publishers' settings for the models served here
+MAX_TOKENS = 8192  # a reply's cap; a recorded length counts up to it (the longest are over 17,000)
 WARMUP_TURNS = 1
 PRIMERS = 8  # primed at once: enough to fill the cache soon, few enough for an engine that queues little
+RATE_TOKENS = 32  # below it a turn's own rate says little: a few chunks
+MIN_CHARS = 1.5  # characters a token, over a cell: replies of these sessions hold 3 to 4
+CLAUDE_CODE = {"sessions": 64, "turns": 30, "tokens": (60_000, 250_000)}
 
 
 def parse(dispatch: str) -> tuple[int, int]:
@@ -46,6 +59,63 @@ def parse(dispatch: str) -> tuple[int, int]:
         return n, t
     except (ValueError, AssertionError):
         raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T (N agents, T scored turns each)") from None
+
+
+def reply_text(m: dict) -> str:
+    """An assistant message about as the chat template writes it, for counting its tokens."""
+    calls = ""
+    for c in m.get("tool_calls") or []:
+        args = c["function"]["arguments"]
+        args = json.loads(args or "{}") if isinstance(args, str) else args
+        calls += f"<tool_call>\n<function={c['function']['name']}>\n" + "".join(
+            f"<parameter={k}>\n{v if isinstance(v, str) else json.dumps(v)}\n</parameter>\n" for k, v in args.items()) + "</function>\n</tool_call>"
+    return f"{m.get('reasoning_content') or ''}\n</think>\n\n{m.get('content') or ''}{calls}"
+
+
+def claude_code() -> list[dict]:
+    """The pinned sessions, made once from the pinned file and kept beside it: their messages once, a row a turn."""
+    from evals import datasets
+    path = datasets.ROOT / "open-swe-traces" / f"sessions-{CLAUDE_CODE['sessions']}-v1.jsonl"
+    if not path.is_file():
+        datasets.ensure([datasets.SWE_TRACES_FILE])
+        made = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in pick_sessions(datasets.ROOT / datasets.SWE_TRACES_FILE))
+        path.with_suffix(".tmp").write_text(made, encoding="utf-8")
+        path.with_suffix(".tmp").rename(path)
+    with open(path, encoding="utf-8", newline="\n") as f:
+        return [json.loads(line) for line in f]
+
+
+def pick_sessions(parquet: Path) -> list[dict]:
+    import pyarrow.parquet as pq
+    from tokenizers import Tokenizer
+
+    from evals import long_context
+    tok = Tokenizer.from_file(str(long_context.DEFAULT_TOKENIZER))
+    count = lambda text: len(tok.encode(text, add_special_tokens=False).ids)  # noqa: E731
+    out, repos, (low, high) = [], set(), CLAUDE_CODE["tokens"]
+    for batch in pq.ParquetFile(parquet).iter_batches(batch_size=50, columns=["repo", "license", "trajectory_id", "messages", "tools"]):
+        for r in batch.to_pylist():
+            replies = sum(m["role"] == "assistant" for m in r["messages"])
+            if r["repo"] in repos or replies < CLAUDE_CODE["turns"] or r["license"] not in ("MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause"):
+                continue
+            messages = [{k: v for k, v in m.items() if v is not None} for m in r["messages"]]
+            size = [count(reply_text(m) if m["role"] == "assistant" else m.get("content") or "") for m in messages]
+            tools = [json.loads(t) if isinstance(t, str) else t for t in r["tools"]]
+            before = count(json.dumps(tools))
+            if not low <= before + sum(size) <= high:
+                continue
+            rows = []
+            for i, m in enumerate(messages):
+                if m["role"] == "assistant":
+                    rows.append({"turn_id": f"{r['trajectory_id']}:{len(rows):04d}", "upto": i, "recorded_prompt_tokens": before,
+                                 "target_output_tokens": size[i]})
+                before += size[i]
+            repos.add(r["repo"])
+            out.append({"task_id": r["trajectory_id"], "repo": r["repo"], "license": r["license"], "tools": tools,
+                        "messages": messages, "rows": rows})
+            if len(out) == CLAUDE_CODE["sessions"]:
+                return out
+    raise SystemExit(f"infer-bench: {parquet} holds only {len(out)} sessions that fit")
 
 
 def turns_of(tasks: list[dict], agent: int, seed: int):
@@ -62,76 +132,82 @@ def turns_of(tasks: list[dict], agent: int, seed: int):
         visit += 1
 
 
-def body(spec, model: str, row: dict, ns: str, thinking: str) -> dict:
-    b = {"model": model, "messages": agent_replay.isolate(row["messages"], ns), "max_tokens": row["target_output_tokens"],
-         "ignore_eos": True, **SAMPLING}
+def body(spec, model: str, task: dict, row: dict, ns: str, thinking: str) -> dict:
+    messages = row["messages"] if "messages" in row else task["messages"][:row["upto"]]
+    seed = int.from_bytes(hashlib.sha256(f"{spec.seed}:{row['turn_id']}".encode()).digest()[:4], "big")
+    b = {"model": model, "messages": agent_replay.isolate(messages, ns), "max_tokens": MAX_TOKENS, **SAMPLING, "seed": seed}
     if thinking in ("on", "off"):
         b["chat_template_kwargs"] = {"enable_thinking": thinking == "on"}
-    if row.get("tools"):
-        b.update(tools=row["tools"], tool_choice="none")
+    if tools := row.get("tools") or task.get("tools"):
+        b["tools"] = tools
     return {**b, **spec.extra}
 
 
-def fault(rec: dict, target: int, exact: bool) -> str | None:
-    """Why a turn did not do its work. The characters are counted here: a token count is the engine's own word."""
-    if rec.get("error"):
-        return rec["error"]
-    n = (rec.get("usage") or {}).get("completion_tokens") or 0
-    if exact and n < target:
-        return f"{n} of {target} tokens"
-    if (chars := sum(c for _, c in rec["chunks"])) < n:
-        return f"{chars} characters for {n} reported tokens"
-    return None
+def timing(r: dict) -> dict:
+    """What a scored turn adds to the charge: the wait for its first token, the seconds and tokens after it (to the end
+    of the request: an engine may send a whole tool call last), and the tokens it is charged for."""
+    first = r["chunks"][0][0]
+    return {"wait": first - r["sent"], "decode": r["done"] - first, "tokens": metrics.tokens(r) - 1, "target": r["target"]}
+
+
+def work(ts: list[dict]) -> float | None:
+    """Seconds the recorded replies would have taken at the cell's waits and its pooled rate."""
+    n = sum(t["tokens"] for t in ts)
+    return sum(t["wait"] for t in ts) + sum(t["target"] for t in ts) * sum(t["decode"] for t in ts) / n if n > 0 else None
 
 
 def summarize(recs: list[dict], n: int) -> dict:
     """A cell's point from its log; `scored` marks the turns that count."""
     scored = [r for r in recs if r["scored"]]
-    good = [r for r in scored if not r["fault"] and r["chunks"]]
-    by_agent: dict[int, list[dict]] = {}
-    for r in good:
-        by_agent.setdefault(r["agent"], []).append(r)
-    span = sum(max(r["done"] for r in rs) - min(r["sent"] for r in rs) for rs in by_agent.values())
-    out = sum(metrics.tokens(r) for r in good)
-    ttft = [r["chunks"][0][0] - r["sent"] for r in good]
-    rates = [(metrics.tokens(r) - 1) / (r["chunks"][-1][0] - r["chunks"][0][0]) for r in good
-             if metrics.tokens(r) > 1 and r["chunks"][-1][0] > r["chunks"][0][0]]
+    good = [r for r in scored if not r["error"] and r["chunks"] and metrics.tokens(r)]
+    ts = [timing(r) for r in good]
+    seconds, target, out = work(ts), sum(t["target"] for t in ts), sum(metrics.tokens(r) for r in good)
+    ttft = [t["wait"] for t in ts]
+    rates = [t["tokens"] / t["decode"] for t in ts if t["tokens"] >= RATE_TOKENS and t["decode"] > 0]
     usage = [r["usage"] or {} for r in good]
     prompt = sum(u.get("prompt_tokens") or 0 for u in usage)
     cached = [c for u in usage if (c := (u.get("prompt_tokens_details") or {}).get("cached_tokens")) is not None]
-    failed = len(scored) - len(good)
+    chars = sum(c for r in good for _, c in r["chunks"])
+    reasons = []
+    if failed := len(scored) - len(good):
+        reasons.append(f"{failed} of {len(scored)} scored turns failed: " + next((r["error"] for r in scored if r["error"]), "an empty reply"))
+    if chars < MIN_CHARS * out:  # a token count is the engine's own word
+        reasons.append(f"{chars} characters for {out} reported tokens")
+    broken = sum("repetitive" in metrics.flags(r) for r in good)
+    if broken > metrics.INVALID_SHARE * len(scored):
+        reasons.append(f"{broken} of {len(scored)} replies repeat themselves")
     r3 = lambda v: None if v is None else round(v, 3)  # noqa: E731
     return {"concurrency": n, "agents": n, "requests": len(scored), "unscored": len(recs) - len(scored),
             "window_s": r3(max(r["done"] for r in good) - min(r["sent"] for r in good)) if good else None,
-            "steady_tps": round(n * out / span, 2) if span else None,
+            "work_s": r3(seconds), "steady_tps": round(n * target / seconds, 2) if seconds else None,
             "interactivity": round(metrics.percentile(rates, 10), 2) if rates else None,
+            "decode_tps": round(sum(t["tokens"] for t in ts) / d, 2) if (d := sum(t["decode"] for t in ts)) else None,
             "per_request_tps_p50": round(statistics.median(rates), 2) if rates else None,
             "per_request_tps_p10": round(metrics.percentile(rates, 10), 2) if rates else None,
-            "busy_s": r3(sum(r["done"] - r["sent"] for r in good)),
-            "turn_p90_s": r3(metrics.percentile([r["done"] - r["sent"] for r in good], 90)),
             "ttft_p50_s": r3(statistics.median(ttft)) if ttft else None, "ttft_p99_s": r3(metrics.percentile(ttft, 99)),
-            "output_tokens": out, "prompt_tokens": prompt,
+            "turn_p90_s": r3(metrics.percentile([r["done"] - r["sent"] for r in good], 90)),
+            "output_tokens": out, "reply_ratio": r3(out / target) if target else None, "prompt_tokens": prompt,
+            "prompt_p50": statistics.median([u.get("prompt_tokens") or 0 for u in usage]) if usage else None,
             "cached_share": round(sum(cached) / prompt, 4) if cached and prompt else None,
-            "repetitive": sum("repetitive" in metrics.flags(r) for r in good),
-            "invalid": [f"{failed} of {len(scored)} scored turns failed: "
-                        + next((r["fault"] for r in scored if r["fault"]), "nothing streamed")] if failed else None}
+            "capped": sum(r["finish"] == "length" for r in good), "repetitive": broken, "invalid": reasons or None}
 
 
 def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch: str, cell: Path, tag: str,
              thinking: str, engine: str) -> dict:
     n, t = parse(dispatch)
-    tasks = hidden.select([{**x, "id": x["task_id"]} for x in agent_replay.load_tasks(sessions.replay_dir(corpus))],
+    found = claude_code() if corpus == "claude-code" else agent_replay.load_tasks(sessions.replay_dir(corpus))
+    tasks = hidden.select([{**x, "id": x["task_id"]} for x in found],
                           spec.split, hidden.key(), f"{corpus} sessions")
     if not tasks:
         raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
     plans = [turns_of(tasks, i, spec.seed) for i in range(n)]
     fields = speculation.request_fields(engine)
-    make = lambda i, visit, row: {**body(spec, model, row, agent_replay.namespace(random.Random(f"{tag}:{i}:{visit}")),  # noqa: E731
+    make = lambda i, visit, task, row: {**body(spec, model, task, row, agent_replay.namespace(random.Random(f"{tag}:{i}:{visit}")),  # noqa: E731
                                          thinking), **fields}
     with ThreadPoolExecutor(min(n, PRIMERS)) as pool:
         def prime(i: int) -> dict:
-            visit, _, row = next(plans[i])
-            return client.stream(url, {**make(i, visit, row), "max_tokens": 1}, time.monotonic(), key)
+            visit, task, row = next(plans[i])
+            return client.stream(url, {**make(i, visit, task, row), "max_tokens": 1}, time.monotonic(), key)
         if errors := [r["error"] for r in pool.map(prime, range(n)) if r["error"]]:
             raise SystemExit(f"infer-bench: {len(errors)} of {n} agents could not start: {errors[0]}")
     before = speculation.snapshot(url, engine)
@@ -142,15 +218,14 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
             with lock:
                 if left[0] <= 0:
                     return
-            b = make(i, visit, row)
+            b = make(i, visit, task, row)
             r = client.stream(url, b, t0, key)
             r.update(item=row["turn_id"], agent=i, turn=k - WARMUP_TURNS, task=task["task_id"],
-                     scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=row["target_output_tokens"],
-                     fault=fault(r, row["target_output_tokens"], b["ignore_eos"]))
+                     scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=min(row["target_output_tokens"], MAX_TOKENS))
             with lock:
                 log.append(r)
                 left[0] -= r["scored"]
-                if r["fault"] and sum(bool(x["fault"]) for x in log) > max(4, n):
+                if r["error"] and sum(bool(x["error"]) for x in log) > max(4, n):
                     left[0] = 0  # a broken engine answers at once: do not hammer it to the end of the sessions
             time.sleep((row.get("simulated_tool_delay_ms_after") or 0) / 1000)
 

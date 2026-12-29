@@ -41,11 +41,13 @@ DEFAULT_DURATION = 300
 
 
 def is_session_corpus(corpus: str) -> bool:
-    return corpus == "agent" or corpus.startswith("recorded:")
+    return corpus in ("agent", "claude-code") or corpus.startswith("recorded:")
 
 
 def replay_dir(corpus: str) -> Path:
     from evals import datasets
+    if corpus == "claude-code":
+        raise SystemExit("infer-bench: claude-code sessions are replayed by agents:N/T")
     if corpus == "agent":
         datasets.ensure(datasets.AGENTPERF_FILES)
         return datasets.ROOT / "replay" / "agentperf-default-v1"

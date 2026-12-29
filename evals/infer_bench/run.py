@@ -502,6 +502,7 @@ def list_(args) -> int:
     print(f"  {'ruler':<10} RULER v2 at {', '.join(corpora.RULER_CONTEXTS)}")
     print(f"  {'ruler-basic':<10} RULER v2's two basic needle tasks, also at {', '.join(corpora.BASIC_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
+    print(f"  {'claude-code':<10} 64 long Claude Code sessions (Open-SWE-Traces), for agents:N/T")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")

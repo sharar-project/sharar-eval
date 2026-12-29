@@ -114,18 +114,21 @@ PRESETS = {
 
 
 def sized(short: tuple[str, ...], contexts: tuple[str, ...], levels: tuple[str, ...], agents: tuple[str, ...], requests: dict) -> dict:
-    return {"corpus": (*short, *LONG_TEXT, "longproc", "agent"), "requests": requests, "measure": ("memory",),
+    return {"corpus": (*short, *LONG_TEXT, "longproc", "claude-code"), "requests": requests, "measure": ("memory",),
+            "corpus_fields": {**{c: {"thinking": "on", "sampling": "1.0,0.95,20", "max_tokens": 2048} for c in short},
+                              "code-long": {"max_tokens": 2048}, "claude-code": {"thinking": "on"}},
             "cells": (*(f"{c} short closed:1" for c in short), *(f"{c} {x} closed:1" for c in LONG_TEXT for x in contexts),
-                      *(f"longproc {x} closed:1" for x in levels), *(f"agent replay agents:{a}" for a in agents))}
+                      *(f"longproc {x} closed:1" for x in levels), *(f"claude-code replay agents:{a}" for a in agents))}
 
 
 LONG_TEXT = ("code-long", "ruler", "mrcr")
-# `run --size`: the performance part, read by perf.py. The speed table one request at a time, then the load sweep.
+# `run --size`: the performance part, read by perf.py. The speed table one request at a time (short texts as people use
+# the models: thinking on, sampled), then the load sweep.
 SIZES = {
-    "quick": sized(("chat", "code", "math"), ("8k", "64k"), ("out2k",), ("1/40", "4/16", "16/6"),
-                   {"*": 8, "chat": 16, "code": 16}),
+    "quick": sized(("chat", "code", "math"), ("8k", "64k"), ("out2k",), ("1/24", "4/10", "16/5"),
+                   {"*": 8, "ruler": 16, "mrcr": 12}),
     "full": sized(("chat", "code", "math"), ("8k", "32k", "128k", "256k"), ("out0.5k", "out2k", "out8k"),
-                  ("1/80", "4/40", "16/16", "64/6"), {"*": 16, "chat": 32, "code": 32, "math": 8}),
+                  ("1/60", "4/30", "16/12", "64/5"), {"*": 16, "ruler": 24, "math": 8}),
 }
 
 

@@ -49,12 +49,15 @@ MRCR_FILES = [f"mrcr/{n}needle_{k}.parquet" for n in (2, 4, 8) for k in (0, 1)] 
 LONGPROC = "https://huggingface.co/datasets/PrincetonPLI/LongProc/resolve/44680d434edc994c0ebac7f6eaa214c3a2fbdc88"
 LONGPROC_FILES = [f"longproc/{task}_{level}.parquet" for task in ("html_to_tsv", "path_traversal", "tom_tracking")
                   for level in ("0.5k", "2k", "8k")]
+SWE_TRACES = "https://huggingface.co/datasets/nvidia/Open-SWE-Traces/resolve/ff9795fd83e47a856aacbbe8c3775ba5ec3100c8/data"
+SWE_TRACES_FILE = "open-swe-traces/claudecode-flashnext.parquet"  # CC-BY-4.0, 209 MB, 2,500 Claude Code sessions
 FILES = {  # dataset path: pinned source URL
     "accuracy/gsm8k_test.jsonl": f"{GH}/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl",
     "accuracy/HumanEval.jsonl.gz": f"{GH}/openai/human-eval/6d43fb980f9fee3c892a914eda09951f772ad10d/data/HumanEval.jsonl.gz",
     "accuracy/mbpp.jsonl": f"{GH}/google-research/google-research/f82046ba5aabbbb427dbfd38a254d26bff08b533/mbpp/mbpp.jsonl",
     **{f"accuracy/mgsm/mgsm_{lang}.tsv": f"{URL_NLP}/mgsm_{lang}.tsv"
        for lang in ("bn", "de", "en", "es", "fr", "ja", "ru", "sw", "te", "th", "zh")},
+    SWE_TRACES_FILE: f"{SWE_TRACES}/claudecode/qwen38_flash_next/swe-rebench-v2/train-00002-of-00008.parquet",
     "math500/test.jsonl": "https://huggingface.co/datasets/HuggingFaceH4/MATH-500/resolve/6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be/test.jsonl",
     **{f"nltk/{p}.zip": f"{NLTK}/{p}.zip" for p in NLTK_PACKAGES},
     # IFBench's test set as its checker's commit bundles it (Hugging Face's copy: the same items, float kwargs)

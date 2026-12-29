@@ -1205,7 +1205,6 @@ def edit_turns(run_dir, change):
         recs = [json.loads(x) for x in path.read_text().splitlines()]
         for r in recs:
             change(r)
-            r["fault"] = agents.fault(r, r["target"], True)
         path.write_text("".join(json.dumps(r) + "\n" for r in recs))
         cell = path.with_name("cell.json")
         old = json.loads(cell.read_text())
@@ -1224,7 +1223,7 @@ def test_the_load_sweep_scores_the_same_turns_in_every_run_and_keeps_every_agent
     assert [p["agents"] for p in r["points"]] == [1, 3] and [x["agents"] for x in r["loads"]] == [1, 3]
     assert r["score"] is None and r["speedup"]["ratio"] > 0 and "no gate given" in r["reasons"][0]
     row = r["runs"][0]["speed"]["rows"][0]
-    assert row["text"] == "code short" and row["accept_length"] == pytest.approx(4.0)
+    assert row["text"] == "code short" and row["tokens"] > 0 and row["accept_length"] == pytest.approx(4.0)
     assert "frontier: x" in perf.render(r)
 
 
@@ -1236,8 +1235,9 @@ def test_the_frontier_number_follows_the_time_the_same_work_takes(server, replay
     for path in (ref / "cells").glob("*/cell.json"):
         path.write_text(json.dumps({**json.loads(path.read_text()), "engine_memory_gib": 80.0}))
 
-    def set_time(r):  # 10 s to the first token, then 10 s of decoding
-        r.update(sent=100.0 * r["turn"], chunks=[[100.0 * r["turn"] + 10, 20], [100.0 * r["turn"] + 20, 20]], done=100.0 * r["turn"] + 20)
+    def set_time(r):  # 10 s to the first token, then 41 tokens in 10 s, as many as recorded
+        t = 100.0 * r["turn"]
+        r.update(sent=t, chunks=[[t + 10, 60], [t + 20, 60]], done=t + 20, target=40, usage={**r["usage"], "completion_tokens": 41})
     edit_turns(ref, set_time)
 
     def other(name, change):
@@ -1250,7 +1250,7 @@ def test_the_frontier_number_follows_the_time_the_same_work_takes(server, replay
 
     def half(r):
         s = r["sent"]
-        r.update(chunks=[[s + 5, 20], [s + 10, 20]], done=s + 10)
+        r.update(chunks=[[s + 5, 60], [s + 10, 60]], done=s + 10)
     fast = other("fast", half)
     gate = {"verdict": "passed", "level": "L2", "engine_version": "", "model": "mock-model"}
     assert at(fast)["ratio"] == pytest.approx(2.0)
@@ -1265,17 +1265,27 @@ def test_the_frontier_number_follows_the_time_the_same_work_takes(server, replay
         r = perf.perf([path.parents[2]], ref, gate, cap=100.0)
         assert r["score"] is None and why in " ".join(r["reasons"])
 
+    # replies half or twice as long at the same pace are the same work, and are shown
+    for name, n in (("short", 21), ("long", 81)):
+        def length(r):
+            t = r["sent"] + 10
+            r.update(chunks=[[t, 90], [t + (n - 1) / 4, 90]], done=t + (n - 1) / 4, usage={**r["usage"], "completion_tokens": n})
+        r = perf.perf([other(name, length)], ref)
+        assert r["speedup"]["ratio"] == pytest.approx(1.0) and r["loads"][0]["length"] == pytest.approx((n - 1) / 40)
     # holding the text back until it is finished raises the decode rate, not the number
     held = other("held", lambda r: r["chunks"][0].__setitem__(0, r["done"] - 0.1))
     r = perf.perf([held], ref)
     assert r["points"][0]["interactivity"] > 50 and r["speedup"]["ratio"] == pytest.approx(1.0)
     # an agent left waiting costs its time even when the others gain a little
-    starved = other("starved", lambda r: r.update(done=r["done"] + 100) if r["agent"] == 0 else half(r))
-    assert at(starved)["ratio"] < 1.0
-    # tokens reported but not sent, or a turn cut short, are failures
-    for name, change in (("claims", lambda r: r["usage"].update(completion_tokens=500)), ("cut", lambda r: r["usage"].update(completion_tokens=2))):
+    def starve(r):
+        s = r["sent"] + (100 if r["agent"] == 0 else -5)
+        r.update(chunks=[[s + 10, 60], [s + 20, 60]], done=s + 20)
+    assert at(other("starved", starve))["ratio"] < 1.0
+    # tokens reported but not sent, and failed turns
+    for name, change, why in (("claims", lambda r: r["usage"].update(completion_tokens=500), "characters for"),
+                              ("fails", lambda r: r.update(error="HTTP 500"), "turns failed")):
         r = perf.perf([other(name, change)], ref)
-        assert r["speedup"] is None and "turns failed" in r["reasons"][0]
+        assert r["speedup"] is None and why in r["reasons"][0]
     # two settings, one ahead at each load: the frontier takes both
     one = other("one", lambda r: None)
     shutil.copytree(fast / "cells/recorded-sessions-replay-agents1x4", one / "cells/recorded-sessions-replay-agents1x4", dirs_exist_ok=True)
@@ -1308,6 +1318,21 @@ def test_sizes_name_cells_their_corpora_have():
     for bad in ("agents:4", "agents:0/4", "agents:4/0"):
         with pytest.raises(SystemExit):
             spec.build("smoke", dispatch=(bad,))
+
+
+def test_claude_code_sessions_are_long_distinct_and_replayed_whole():
+    from evals import datasets
+    from evals.infer_bench import agents
+    if not (datasets.ROOT / datasets.SWE_TRACES_FILE).is_file():
+        pytest.skip("Open-SWE-Traces is not on this machine")
+    tasks = agents.claude_code()
+    assert len({t["repo"] for t in tasks}) == 64
+    sp = spec.build(None, "quick")
+    for task in tasks:
+        assert len(task["rows"]) >= 30 and task["rows"][-1]["recorded_prompt_tokens"] < 250_000
+    b = agents.body(sp, "m", tasks[0], tasks[0]["rows"][5], "ns ", "on")
+    assert b["messages"][-1]["role"] == "tool" and "ignore_eos" not in b and b["tools"]
+    assert any(m.get("reasoning_content") for m in b["messages"]) and b["messages"][0]["content"].startswith("ns ")
 
 
 def test_ruler_basic_is_one_mix_of_tasks_at_every_length():

@@ -157,17 +157,23 @@ apart and decide nothing.
 questions: how fast is the engine on each kind of text, and what does it give many agents at once. The first explains
 the second; the second is what an improving agent optimizes.
 
-**The speed table.** One request at a time: decode tok/s, seconds to the first token and accepted length for chat, code,
-math, CPython, RULER v2, MRCR and LongProc, the long ones to 64K (quick) or 256K (full). The best and the worst line
-are named beside each other, since a headline is usually the best one.
+**The speed table.** One request at a time: decode tok/s, seconds to the first token and accepted length, with the
+decoded tokens it was read over, for chat, code and math (thinking on, sampled), CPython, RULER v2, MRCR and LongProc
+(greedy, thinking off), the long ones to 64K (quick) or 256K (full), and for one coding agent. The best and the worst
+line are named beside each other, since a headline is usually the best one.
 
-**The frontier.** Recorded agent sessions replayed by 1, 4 and 16 agents (full: also 64) in a closed loop, after AgentX:
-agents join 25-75% into a session, wait the recorded tool time and are warmed up first. Each number of agents gives a
-point: output tokens a second over all agents, against the decode rate the slowest tenth of turns stays under. Unlike
-AgentX the text is real and the engine drafts for itself, so accepted length is measured.
+**The frontier.** Coding-agent sessions replayed by 1, 4 and 16 agents (full: also 64) in a closed loop, after AgentX:
+agents join 25-75% into a session and are warmed up first. Each number of agents gives a point: output tokens a second
+over all agents, against the decode rate the slowest tenth of turns stays under. Unlike AgentX the text is real and the
+engine drafts for itself, so accepted length is measured.
 
-**One number.** At each number of agents, the reference's seconds for the scored turns over the run's, turns paired;
-over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
+The sessions are 64 Claude Code sessions of NVIDIA's Open-SWE-Traces (CC-BY-4.0), 64 repositories, written by
+Qwen3.8-Flash-Next with thinking on: a median of 70 turns, ending at 91K tokens (174K at most); the scored turns' prompts
+are about 60K tokens at the median, their replies about 330. Turns run as the model would answer them: thinking on, sampled at the publishers' settings,
+stopping by themselves.
+
+**One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
+first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
 of them sees, so the logarithm of this number is the mean distance between the two frontiers along those lines. Several
 settings of one engine may be given: at each load the best one counts, which is what a frontier is.
 
@@ -181,19 +187,18 @@ process, when it runs in several). The most seen so far is 107 GiB (Flash-Next `
 
 | Way to a higher number | Why it fails |
 |---|---|
-| Write longer or shorter replies | Every turn generates its recorded length; fewer tokens is a failed turn |
-| Report tokens that were not sent | The client counts characters: fewer than the tokens reported is a failed turn |
-| Hold the first token back to raise the decode rate | The number reads whole turns, from sending to the last byte |
+| Write longer or shorter replies | A turn is charged for its recorded length, at the pace the engine wrote; how long the replies ran is printed beside |
+| Report tokens that were not sent | The client counts characters: fewer than 1.5 a reported token makes the cell invalid |
+| Hold the first token back to raise the decode rate | The wait is charged whole; what is left to gain is how far replies fall short of the recorded ones |
 | Serve the easy agents and starve one | Every agent's scored turns count, however long they take, and the others keep working meanwhile |
 | Stretch one end of the curve | The loads are the spec's, each with the same weight |
 | Get easier turns by being faster | The scored turns are fixed before the run |
 | Hold more memory | Free below the cap, not counted above it |
 
-What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; the replay has
-eight sessions, so 16 and 64 agents repeat them (under their own namespaces, from other starting turns); and
-generating past the model's own stop can be easier to draft than what it would have written, so compare a run with
-`--extra '{"ignore_eos": false}'` before trusting accepted length there. The interval covers which turns were drawn, not
-the difference between two launches.
+What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; no session comes
+near 256K, where agents do go; each session holds one request from a person and no tool times; the history is
+Flash-Next's, which another model would not have written; and the interval covers which turns were drawn, not the
+difference between two launches.
 
 ## Principles
 
