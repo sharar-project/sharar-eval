@@ -193,6 +193,15 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
     return move, ""
 
 
+def filled(size: int, limit: int, said: str) -> bool:
+    """Whether what the agent stopped with says that its window, `size` of `limit` tokens in use, has no room left."""
+    return size >= FULL * limit and bool(re.search(r"too long|context (length|window)|max_tokens", said))
+
+
+def complete(session: dict, limit: int) -> bool:
+    return session["end"] == COMPLETE or bool(session["messages"]) and filled(session["messages"][-1]["prompt_tokens"], limit, session["end"])
+
+
 def record(project: Project, args, port: int, about: dict) -> dict:
     """One session into SET/rec/<name>; what ended it, and a line for each of the user's messages."""
     rec = Path(args.out) / "rec" / project.name
@@ -228,7 +237,7 @@ def record(project: Project, args, port: int, about: dict) -> dict:
             print(f"{time.strftime('%T')} {project.name}: message {len(log)} ({move}), {result.get('num_turns')} steps, {size} tokens", flush=True)
             closing = str(result.get("result") or "")
             seen.append((said, f"{closing[:6000]}\n\nChanged so far:\n{changed.strip() or 'nothing'}"))
-            if size >= args.tokens or result.get("is_error") and size >= FULL * args.limit and re.search(r"too long|context (length|window)|max_tokens", closing):
+            if size >= args.tokens or result.get("is_error") and filled(size, args.limit, closing):
                 end = COMPLETE
             elif code is None:
                 end = f"one message took over {MESSAGE_S} s"
@@ -352,7 +361,7 @@ def cmd(args) -> int:
     if args.projects:
         known = [p for p in known if p["repo"].split("/")[1] in args.projects.split(",")]
     if args.write:
-        return finish(out, known, args.sessions)
+        return finish(out, known, args.sessions, args.limit)
     if not args.python or not (args.url or args.prepare):
         raise SystemExit("infer-bench: gathering needs --python, and --url unless it only prepares")
     claude = shutil.which(args.claude)
@@ -382,16 +391,16 @@ def cmd(args) -> int:
         ends = list(pool.map(lambda x: record(x[1], args, PORT + x[0], about), enumerate(projects)))
     for p, e in zip(projects, ends):
         print(f"{p.name}: {e['end']}", flush=True)
-    return 0 if args.shard else finish(out, known, args.sessions)
+    return 0 if args.shard else finish(out, known, args.sessions, args.limit)
 
 
-def finish(out: Path, known: list[dict], n: int) -> int:
+def finish(out: Path, known: list[dict], n: int, limit: int) -> int:
     """Write the set from the first n complete recordings, in the order of projects.json."""
     found, left = [], []
     for spec in known:
         done = out / "rec" / spec["repo"].split("/")[1] / "session.json"
         if done.exists():
-            (found if (e := json.loads(done.read_text()))["end"] == COMPLETE else left).append((spec, e))
+            (found if complete(e := json.loads(done.read_text()), limit) else left).append((spec, e))
     if left:
         print("left out: " + "; ".join(f"{s['repo']} ({e['end']})" for s, e in left))
     if not found:

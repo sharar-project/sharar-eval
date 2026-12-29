@@ -1444,16 +1444,18 @@ def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkey
                         or {"turns": 0, "output_tokens": 0, "levels": {}, "sessions": []})
     known = [{"repo": f"o/{n}"} for n in "abcd"]
 
-    def ended(name, end, model="m"):
+    def ended(name, end, model="m", size=100_000):
         d = tmp_path / "rec" / name
         d.mkdir(parents=True, exist_ok=True)
-        (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}}))
+        (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}, "messages": [{"prompt_tokens": size}]}))
     for name, end in (("d", gather.COMPLETE), ("c", gather.COMPLETE), ("a", "one message took over 5400 s"), ("b", gather.COMPLETE)):
         ended(name, end)
-    assert gather.finish(tmp_path, known, 2) == 0 and wrote == {"repos": ["o/b", "o/c"], "model": "m"}
-    ended("c", gather.COMPLETE, "another")
+    assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote == {"repos": ["o/b", "o/c"], "model": "m"}
+    ended("a", "the agent failed: Prompt is too long", size=238_000)
+    assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote["repos"] == ["o/a", "o/b"]
+    ended("b", gather.COMPLETE, "another")
     with pytest.raises(SystemExit, match="not all recorded the same way"):
-        gather.finish(tmp_path, known, 2)
+        gather.finish(tmp_path, known, 2, 262_144)
     assert [known[slice(*gather.shard(f"{i}/2"))] for i in (0, 1)] == [known[::2], known[1::2]]
 
 
