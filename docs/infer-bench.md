@@ -197,6 +197,9 @@ Linux 6.12). It writes to its own directory only and reaches only the recording 
 process and ports outside it first and refuses to start when anything gets through; `python evals/infer_bench/sandbox.py
 --test` asks the same question alone.
 
+`--prepare` only clones and installs, and names every repository that fails. No compiler is used even where there is one, so
+that each machine gets the same environments; every task in `projects.json` installs that way.
+
 A model that cannot turn its thinking off plays the user with `--user-effort low`; `--user-thinking-tokens` is the room for
 that thinking, apart from the message's. On several machines, give each `--shard I/N` and one shared `--out`, then run once with
 `--write`: the set takes the first `--sessions` recordings that reached the length, in the order of `projects.json`.

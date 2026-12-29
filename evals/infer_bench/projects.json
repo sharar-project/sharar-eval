@@ -78,19 +78,6 @@
    ]
   },
   {
-   "repo": "PyFilesystem/pyfilesystem2",
-   "license": "MIT",
-   "instance_id": "pyfilesystem__pyfilesystem2-462",
-   "commit": "ac8a91add9259c5be2caf1746be1db146ea78390",
-   "created": "2021-03-20",
-   "issue": "FTPFS should use MDTM\nRegarding fs.ftpfs.FS.getinfo (https://github.com/PyFilesystem/pyfilesystem2/blob/64d7a52e1f3037f33937f91e9db812cafdbbafc0/fs/ftpfs.py#L648)\n\nThat function tries to use MLST to retrieve arbitrary information of a single file and defaults to LIST if MLST is not supported. \nThis makes `fs.copy_dir_if_newer` incredibly inefficient on systems that do not support MLST. \n\nImo, an easy solution would be to possibly support MDTM as a fallback if only the modified datetime is requested, e.g. if `namespace == (\"detail\", \"modified\")`.\nAnother, probably more complex improvement, would be to cache the LIST response rather than call it for every single file.\n\nI can submit a PR for the first suggestion, if I get the okay that this is something that should be included. Possibly also the second, although I'm not sure yet how to best implement that.",
-   "install": [
-    "-q -e .",
-    "-q -r tests/requirements.txt",
-    "-q pytest"
-   ]
-  },
-  {
    "repo": "pipxproject/pipx",
    "license": "MIT",
    "instance_id": "pipxproject__pipx-674",
@@ -152,14 +139,356 @@
    ]
   },
   {
-   "repo": "SciTools/cartopy",
-   "license": "BSD-3-Clause",
-   "instance_id": "scitools__cartopy-2378",
-   "commit": "631a8db383276efa447404066d817462793024f7",
-   "created": "2024-04-28",
-   "issue": "Error initializing LambertConformal projection on sphere with 0.23\n### Description\n<!-- Please provide a general introduction to the issue/proposal. -->\nFound this while trying to upgrade MetPy's CI to run with Cartopy 0.23.\n\n<!--\nIf you are reporting a bug, attach the *entire* traceback from Python.\n\nIf you are proposing an enhancement/new feature, provide links to related articles, reference examples, etc.\n\nIf you are asking a question, please ask on StackOverflow and use the cartopy tag. All cartopy\nquestions on StackOverflow can be found at https://stackoverflow.com/questions/tagged/cartopy\n-->\n\n#### Code to reproduce\n\n```python\nimport cartopy.crs as ccrs\nccrs.LambertConformal(globe=ccrs.Globe(ellipse='sphere'))\n```\n\n#### Traceback\n\n```pytb\n---------------------------------------------------------------------------\nGEOSException                             Traceback (most recent call last)\nCell In[2], line 1\n----> 1 ccrs.LambertConformal(globe=ccrs.Globe(ellipse='sphere'))\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/cartopy/crs.py:1795](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/cartopy/crs.py#line=1794), in LambertConformal.__init__(self, central_longitude, central_latitude, false_easting, false_northing, standard_parallels, globe, cutoff)\n   1790     lons[1:-1] = np.linspace(central_longitude - 180 + 0.001,\n   1791                              central_longitude + 180 - 0.001, n)\n   1793 points = self.transform_points(PlateCarree(globe=globe), lons, lats)\n-> 1795 self._boundary = sgeom.LinearRing(points)\n   1796 mins = np.min(points, axis=0)\n   1797 maxs = np.max(points, axis=0)\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/geometry/polygon.py:104](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/geometry/polygon.py#line=103), in LinearRing.__new__(self, coordinates)\n     99 if len(coordinates) == 0:\n    100     # empty geometry\n    101     # TODO better constructor + should shapely.linearrings handle this?\n    102     return shapely.from_wkt(\"LINEARRING EMPTY\")\n--> 104 geom = shapely.linearrings(coordinates)\n    105 if not isinstance(geom, LinearRing):\n    106     raise ValueError(\"Invalid values passed to LinearRing constructor\")\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/decorators.py:77](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/decorators.py#line=76), in multithreading_enabled.<locals>.wrapped(*args, **kwargs)\n     75     for arr in array_args:\n     76         arr.flags.writeable = False\n---> 77     return func(*args, **kwargs)\n     78 finally:\n     79     for arr, old_flag in zip(array_args, old_flags):\n\nFile [~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/creation.py:171](http://localhost:51607/lab/tree/~/miniconda3/envs/py312/lib/python3.12/site-packages/shapely/creation.py#line=170), in linearrings(coords, y, z, indices, out, **kwargs)\n    169 coords = _xyz_to_coords(coords, y, z)\n    170 if indices is None:\n--> 171     return lib.linearrings(coords, out=out, **kwargs)\n    172 else:\n    173     return simple_geometries_1d(coords, indices, GeometryType.LINEARRING, out=out)\n\nGEOSException: IllegalArgumentException: Points of LinearRing do not form a closed linestring\n```\n\n<details>\n <summary>Full environment definition</summary>\n\n<!-- fill in the following information as appropriate -->\n\n### Operating system\n\n\n### Cartopy version\n0.23\n\nShapely 2.0.4\n</details>\n",
+   "repo": "cloudtools/troposphere",
+   "license": "BSD-2-Clause",
+   "instance_id": "cloudtools__troposphere-2087",
+   "commit": "73fee79c09bf405f77febb79909b2e57edc8030a",
+   "created": "2022-10-23",
+   "issue": "RDS Validiation: minimum allocated storage for Provisioned IOPS for SQLServer is 20GiB, not 100GiB\nTroposphere validates the minimum allocated storage required for provisioned iops at 100\nhttps://github.com/cloudtools/troposphere/blob/main/troposphere/validators/rds.py#L345\n\nFor SQLServer, the minimum is 20\nhttps://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Storage.html#USER_PIOPS",
+   "install": [
+    "-q -r requirements.txt",
+    "-q -r requirements-dev.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "greyli/apiflask",
+   "license": "MIT",
+   "instance_id": "greyli__apiflask-239",
+   "commit": "1e16c45163095f8a4ac0a3461d04281e59d02fd6",
+   "created": "2022-04-10",
+   "issue": "Deprecate the single value parameters (tag, role)\nThese two parameters are just shortcuts for the actual parameters (tags, roles). Removing them will keep consistent with `methods` (there isn't a `method` parameter), and users won't be confused with `example` and `examples` parameters (they are valid keys in [OpenAPI3](https://swagger.io/docs/specification/adding-examples/)).\n\n- Remove usage of these params in examples and docs\n- Add deprecate warning in 1.0\n- Remove them in 1.1",
+   "install": [
+    "-q -e .",
+    "-q -r requirements/tests.txt",
+    "-q -r requirements/examples.txt",
+    "-q flask==1.1.4 markupsafe==2.0.1 flask-marshmallow==0.12.0 marshmallow==3.19.0"
+   ]
+  },
+  {
+   "repo": "tomplus/kubernetes_asyncio",
+   "license": "Apache-2.0",
+   "instance_id": "tomplus__kubernetes_asyncio-258",
+   "commit": "90392de6e18fade23275e3735c25edd651859221",
+   "created": "2023-05-22",
+   "issue": "Refresh exec-based API credentials when they expire\nThis issue is to track the problem found here in the non-async library https://github.com/kubernetes-client/python/issues/741.\n\nCurrently the authorization token/api key is only refreshed when the config is initially loaded and the client does not support refreshing this credential when it expires. \n\nThis can be fixed in this library in a very similar way as it was fixed in the non-async library. Non-async fix: https://github.com/kubernetes-client/python-base/pull/250. ",
+   "install": [
+    "-q -e .",
+    "-q -r test-requirements.txt"
+   ]
+  },
+  {
+   "repo": "pydicom/pynetdicom",
+   "license": "MIT",
+   "instance_id": "pydicom__pynetdicom-998",
+   "commit": "264035577d7687fff6680eed1a22dadc906b894b",
+   "created": "2025-05-18",
+   "issue": "Incoming N-EVENT-REPORT RSP messages during release cause deadlock / exception\n**Describe the bug**\nWe are currently facing an issue when releasing the association. I looks like N-EVENT-REPORT RSP messages are sometimes arriving or sent during the release procedure and cause 3 different kind of behaviours:\n- Everything works fine\n- We end up in a deadlock in the `while not self._is_paused:` loop inside `release(self)` of `association.py`\n- We get the following exception (full log attached):\n```\nTraceback (most recent call last):\n  File \"C:\\Users\\jacob.eckert\\AppData\\Local\\Programs\\Python\\Python39\\lib\\threading.py\", line 980, in _bootstrap_inner\n    self.run()\n  File \"C:\\Users\\jacob.eckert\\AppData\\Local\\Programs\\Python\\Python39\\lib\\threading.py\", line 917, in run\n    self._target(*self._args, **self._kwargs)\n  File \"C:\\code\\py_env\\lib\\site-packages\\pynetdicom\\dul.py\", line 445, in run_reactor\n    self.state_machine.do_action(event)\n  File \"C:\\code\\py_env\\lib\\site-packages\\pynetdicom\\fsm.py\", line 78, in do_action\n    raise InvalidEventError(msg)\npynetdicom.fsm.InvalidEventError: Invalid event 'Evt9' for the current state 'Sta7'\n```\n\nIs there a way to ignore that kind of messages (unbinding the handler did not work) or any other clean solution? - Right now we are using a `sleep` before releasing so that no more N-EVENT-REPORT RSP messages are present.\n\n**Expected behavior**\nHaving a clear and reproducable behaviour on every run\n\n**Steps To Reproduce**\nReceive a N-EVENT-REPORT RSP during `assoc.release()` call\n\n**Your environment**\n\nWindows-10-10.0.19044-SP0\nPython  3.9.13 (tags/v3.9.13:6de2ca5, May 17 2022, 16:36:42) [MSC v.1929 64 bit (AMD64)]\npydicom  2.3.1\npynetdicom  2.0.2\n\n[full_log.txt](https://github.com/pydicom/pynetdicom/files/10968816/full_log.txt)\n",
+   "install": [
+    "-q -e .[tests]"
+   ]
+  },
+  {
+   "repo": "tox-dev/pipdeptree",
+   "license": "MIT",
+   "instance_id": "tox-dev__pipdeptree-394",
+   "commit": "02f4f2684a4a7057970cb6cb1b40cf7a760cd03b",
+   "created": "2024-07-11",
+   "issue": "erroneous warnings with development versions of packages installed\n### What pipdeptree version are you using?\n\n2.23.0 or 2.23.1.dev6+g02f4f26\n\n### Are you running pipdeptree in a virtual environment?\n\nYes\n\n### Describe the problem\n\nDevelopment versions are not being correctly parsed.  In a (probably ill advised) venv where most things are installed from the development branches I am seeing many warnings like:\n\n```\n@ pipdeptree --reverse -p six\nWarning!!! Possibly conflicting dependencies found:\n* aiohttp==4.0.0a2.dev0\n - frozenlist [required: >=1.1.1, installed: 1.4.2.dev0]\n - multidict [required: >=4.5,<7.0, installed: 6.0.6.dev0]\n - yarl [required: >=1.0,<2.0, installed: 1.9.5.dev0]\n* aiohttp-jinja2==1.6\n - aiohttp [required: >=3.9.0, installed: 4.0.0a2.dev0]\n* aiosignal==1.3.1\n - frozenlist [required: >=1.1.0, installed: 1.4.2.dev0]\n* area-detector-handlers==0.0.10.post2.dev0+gf58ca85\n - pandas [required: Any, installed: 3.0.0.dev0+1025.gb4d40a2bf6]\n* argon2-cffi-bindings==21.2.0\n - cffi [required: >=1.0.1, installed: 1.17.0.dev0]\n* arrow==1.3.0\n - python-dateutil [required: >=2.7.0, installed: 2.9.0.post1.dev1+g0353b78]\n* awkward==2.6.6\n - numpy [required: >=1.18.0, installed: 2.1.0.dev0]\n* awkward-cpp==35\n - numpy [required: >=1.18.0, installed: 2.1.0.dev0]\n* blosc2==3.0.0b1\n - numpy [required: >=1.23.0, installed: 2.1.0.dev0]\n - msgpack [required: Any, installed: 1.1.0rc1]\n - numexpr [required: Any, installed: 2.10.2.dev0]\n[...it goes on for a couple of screens...]\n```\n",
    "install": [
     "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "igorbenav/fastcrud",
+   "license": "MIT",
+   "instance_id": "igorbenav__fastcrud-107",
+   "commit": "072716ff64731381296e6ee0d29feee6282d0bfb",
+   "created": "2024-06-22",
+   "issue": "Nested join - object returned with all fields set to None\nFirst mentioned in #101 by @Justinianus2001:\n\n\"\nI aim to retrieve a project and its nested objects based on client_id, department_id, and assignee_id as follows:\n\n```python\ndb_project = await crud_projects.get_joined(\n    db=db, id=id, is_deleted=False, nest_joins=True, schema_to_select=ProjectRead,\n    joins_config=[\n        JoinConfig(\n            model=Client,\n            join_on=Project.client_id == Client.id,\n            join_prefix=\"client\",\n            schema_to_select=ClientRead,\n            join_type=\"left\",\n        ),\n        JoinConfig(\n            model=Department,\n            join_on=Project.department_id == Department.id,\n            join_prefix=\"department\",\n            schema_to_select=DepartmentRead,\n            join_type=\"left\",\n        ),\n        JoinConfig(\n            model=User,\n            join_on=Project.assignee_id == User.id,\n            join_prefix=\"assignee\",\n            schema_to_select=UserReadSub,\n            join_type=\"left\",\n        ),\n    ],\n)\n```\n\nHowever, I encounter an issue: when a foreign key is null, the object is still returned but with all fields set to None.\n\n```python\n{\n    'id': 1,\n    'project_code': 'ABC1',\n    'status': 'Approved',\n    'name': 'Project Example',\n    'start_date': datetime.datetime(2024, 6, 5, 9, 26, 48, 914000, tzinfo=datetime.timezone.utc),\n    'end_date': datetime.datetime(2024, 6, 5, 9, 26, 48, 914000, tzinfo=datetime.timezone.utc),\n    'client': {\n        'name': None,\n        'contact': None,\n        'phone': None,\n        'email': None,\n        'id': None\n    },\n    'department': {\n        'id': 1,\n        'name': 'Department Name'\n    },\n    'assignee': {\n        'id': None,\n        'name': None,\n        'username': None,\n        'email': None,\n        'phone': None,\n        'profile_image_url': None,\n        'department_id': None,\n        'company_id': None\n    }\n}\n```\n\nHow can I modify the query so that if a nested object's foreign key is null, the entire nested object is returned as None (e.g., 'client': None)?\n\"",
+   "install": [
+    "-q SQLAlchemy pydantic SQLAlchemy-Utils fastapi",
+    "-q pytest pytest-asyncio httpx aiosqlite greenlet testcontainers sqlmodel",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "gtalarico/pyairtable",
+   "license": "MIT",
+   "instance_id": "gtalarico__pyairtable-416",
+   "commit": "de119154b3d83434284d3a08077701047e8c9ed0",
+   "created": "2024-12-06",
+   "issue": "Endless 'List records'\nHi, I've encountered an issue while trying to fetch data from Atirable using a filter that exceeds the `MAX_URL_LENGTH`.\nAs a user, this appears as a long period of no response, although there is network activity happening in the background.\n\nExample code: \n```python\n# this is example filter formula, but it represents how I fetching data\nformula = \"\"\"AND(\n    OR(\n        RECORD_ID()='rec1',\n        RECORD_ID()='rec2',\n        RECORD_ID()='rec3',\n        RECORD_ID()='rec4',\n        RECORD_ID()='rec5',\n        ...\n        RECORD_ID()='rec450'\n    )\n)\"\"\"\n\nfields=['f1', 'f2', 'f3']\n\ntable = Table(...)\nrecords: list = table.all(formula=formula, fields=fields)\n```\n\nMy assumption is that the code is unable to handle pagination correctly and keeps endlessly iterating, sending new requests each time. I'm currently using version 2.3.6, and I hoped this issue might have been fixed in version 3.0.0, but it seems it hasn't been.\n\n---\n### Additional questions\n\n1) Temporarily, I worked around this issue by rewriting the data-fetching logic in my code using `api.request`. However, I noticed that the `maxRecords` parameter doesn't seem to have any effect—requests always return 100 records if possible.\n\n2) If I have an `offset` from the first response page, do I need to include the same query parameters (options) along with the `offset`, or is it sufficient to pass only the offset parameter to retrieve the next pages?\n\n```python\nresponse = api.request(\n                \"get\",\n                url=table.url,\n                options=options,\n                params={'maxRecords': 50},\n                fallback=(\"post\", f\"{table.url}/listRecords\"),\n            )\n```\n\n\n\n\n",
+   "install": [
+    "-q -r requirements-test.txt",
+    "-q -e .[cli]"
+   ]
+  },
+  {
+   "repo": "pypa/virtualenv",
+   "license": "MIT",
+   "instance_id": "pypa__virtualenv-2907",
+   "commit": "07e61107546b5a867df4d4f9b633968621226e55",
+   "created": "2025-07-16",
+   "issue": "Interpreter lookup fails when first `-p` value is absolute and missing\nWe use virtualenv and tox to run tests against a commercial application that embeds its own Python interpreter. The location of that interpreter varies by OS, so we pass all the possible locations as `-p` values to virtualenv by providing multiple values of `basepython` on `tox.ini`.\n\n**Issue**\n\nWhen providing the `-p` / `--python` multiple time, virtualenv creation fails if a missing, absolute path occurs before an existing path.\n\n**Output of the virtual environment creation**\n\n```console\n# This works fine:\n$ virtualenv -p this/doesnt/exist -p python3.9 dest\ncreated virtual environment CPython3.9.5.final.0-64 in 363ms\n[snip]\n# But this fails\n$ virtualenv -p /this/doesnt/exist -p python3.9 dest\nFileNotFoundError: [Errno 2] No such file or directory: '/this/doesnt/exist'\n```\n\nI'd expect the absolute path to be handled just like the relative path, e.g. the failure should be ignored and we should move on to the next `-p` value.",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "oasis-open/cti-python-stix2",
+   "license": "BSD-3-Clause",
+   "instance_id": "oasis-open__cti-python-stix2-480",
+   "commit": "0866df05462ec13150bfe8253ec8884757f6a03f",
+   "created": "2020-12-22",
+   "issue": "TAXIICollectionSource.query() only returns the first page\nI noticed that the TAXIICollectionSource methods query(), relationships(), ... only operates with the first page returned by the associated TAXII 2.0 server.\n\nI did tests with a local Medallion server v1.1.0 which have a default max_page_size of 100.\n\nBy calling TAXIICollectionSource.query() I can get only 100/10000 objects. Also, when calling relationships(stix2_id) the results are limited to those 100 objects.\n\nThe only solution I found is increasing that max_page_size, so all objects are returned in one call.\n\n\n\n",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov taxii2-client rapidfuzz haversine medallion"
+   ]
+  },
+  {
+   "repo": "pytest-dev/pytest-xdist",
+   "license": "MIT",
+   "instance_id": "pytest-dev__pytest-xdist-1026",
+   "commit": "dde8a66da530085acfaf90ea6057b63418f30992",
+   "created": "2024-02-23",
+   "issue": "Session-scoped fixture executed too many times with `-x` / `--maxfails`\nThis is related, but I think slightly different than #868 and #420 (which deals with the fact that these flags do not stop execution after a fail).\n\nObserve this test file:\n```python\nimport sys\nfrom time import sleep\n\nfrom pytest import fixture\n\n# hack for live prints (https://stackoverflow.com/questions/27006884)\nsys.stdout = sys.stderr\n\n\n@fixture(scope='session', autouse=True)\ndef session_fixture():\n    print('### executing fixture! ###')\n\n\ndef test_1():\n    assert False\n\n\ndef test_2():\n    sleep(1)\n\n\ndef test_3():\n    sleep(1)\n\n\ndef test_4():\n    sleep(1)\n```\n\nRunning this with: \n```\npytest test_parallel.py  -n 2  -s --maxfail=1\n```\n\nleads to the `session_fixture` being executed 3 times!   Removing `--maxfail=1`, you can see `session_fixture` is executed twice (as expected).  ",
+   "install": [
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "Zulko/moviepy",
+   "license": "MIT",
+   "instance_id": "zulko__moviepy-2114",
+   "commit": "d0513ae67cab176e103651ced4f7751b9d08e400",
+   "created": "2024-02-14",
+   "issue": "KeyError: 'video_fps'\n\n### Expected Behavior\n\nNo error should occur  as per docs\n\n### Actual Behavior\n\n> Traceback (most recent call last):\n>   File \"intro_prepare.py\", line 10, in <module>\n>     \n>   File \"/Users/ishandutta2007/.pyenv/versions/3.5.0/lib/python3.5/site-packages/moviepy/video/io/VideoFileClip.py\", line 91, in __init__\n>     fps_source=fps_source)\n>   File \"/Users/ishandutta2007/.pyenv/versions/3.5.0/lib/python3.5/site-packages/moviepy/video/io/ffmpeg_reader.py\", line 34, in __init__\n>     self.fps = infos['video_fps']\n> KeyError: 'video_fps'\n> \n> \n\n### Steps to Reproduce the Problem\n<!-- Please include code that demonstrates this problem so that we can reproduce it. For advice on how to do this, see https://stackoverflow.com/help/mcve -->\n\n```\nfrom moviepy.editor import *\nfrom moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip\n\nfrom PIL import Image\n\nffmpeg_extract_subclip(\"./library/mySound_Effect.mp4\", 6, 8.7, targetname=\"test.mp4\")\nintro_sound_vidio_clip = VideoFileClip('test.mp4')\n\n```\n### Specifications\n\n  - Python Version: 3.5.0\n  - Moviepy Version: 0.2.3.5\n  - Platform Name: OSX 10.13\n  - Platform Version: 10.13(High Sierra)\n",
+   "install": [
+    "-q -e \".[test]\""
+   ]
+  },
+  {
+   "repo": "opendatacube/odc-geo",
+   "license": "Apache-2.0",
+   "instance_id": "opendatacube__odc-geo-121",
+   "commit": "2d5abdef46bc8b9677f87047f038e384e701fd1e",
+   "created": "2024-01-26",
+   "issue": "`ValueError: too many values to unpack` when inspecting GeoBox\nI have a raster in Bathymetry Attributed Grid (bag) format ([supported by GDAL](https://gdal.org/drivers/raster/bag.html)).\n\nI'm attempting to load it with `rioxarray`, then analyse and reproject it with `odc-geo` tools. However, when I attempt to inspect its GeoBox via `.odc.geobox`, I get a `ValueError: too many values to unpack (expected 2)` error:\n```\nimport rioxarray\nimport odc.geo.xr\n\npath = 'https://dotazprdauegisextpubst01.blob.core.windows.net/transport-wa-public/bathymetry/rasters/PS20190310_Laser.bag'\nds = rioxarray.open_rasterio(path, masked=True).to_dataset(dim=\"band\")\nds.odc.geobox\n```\n\nIs this a problem with going from `rioxarray` > `odc.geo`, or something about the data's CRS or data format itself?\n\n\nFull error:\n```\n---------------------------------------------------------------------------\nValueError                                Traceback (most recent call last)\nFile /env/lib/python3.10/site-packages/IPython/core/formatters.py:344, in BaseFormatter.__call__(self, obj)\n    342     method = get_real_method(obj, self.print_method)\n    343     if method is not None:\n--> 344         return method()\n    345     return None\n    346 else:\n\nFile /env/lib/python3.10/site-packages/odc/geo/geobox.py:286, in GeoBoxBase._repr_html_(self)\n    284 def _repr_html_(self):\n    285     # pylint: disable=protected-access\n--> 286     return self._ui._repr_html_()\n\nFile /env/lib/python3.10/site-packages/odc/geo/ui.py:338, in PixelGridDisplay._repr_html_(self)\n    336     authority = crs.authority\n    337     wkt = crs.to_wkt(pretty=True).replace(\"\\n\", \"<br/>\").replace(\" \", \"&nbsp;\")\n--> 338     units = crs.units[0]\n    339     svg_global_txt = svg_base_map(\n    340         sz=200, target=self._src.geographic_extent.centroid.coords[0]\n    341     )\n    343 if authority == (\"\", \"\"):\n\nFile /env/lib/python3.10/site-packages/odc/geo/crs.py:216, in CRS.units(self)\n    213     return \"degrees_north\", \"degrees_east\"\n    215 if self.projected:\n--> 216     x, y = self._crs.axis_info\n    217     return x.unit_name, y.unit_name\n    219 raise ValueError(\"Neither projected nor geographic\")\n\nValueError: too many values to unpack (expected 2)\n```\nGDAL info:\n```\nDriver: BAG/Bathymetry Attributed Grid\nFiles: none associated\nSize is 1920, 1600\nCoordinate System is:\nCOMPOUNDCRS[\"GDA94 / MGA zone 50 + Instantaneous Water Level Height\",\n    PROJCRS[\"GDA94 / MGA zone 50\",\n        BASEGEOGCRS[\"GDA94\",\n            DATUM[\"Geocentric Datum of Australia 1994\",\n                ELLIPSOID[\"GRS 1980\",6378137,298.257222101,\n                    LENGTHUNIT[\"metre\",1]]],\n            PRIMEM[\"Greenwich\",0,\n                ANGLEUNIT[\"degree\",0.0174532925199433]],\n            ID[\"EPSG\",4283]],\n        CONVERSION[\"UTM zone 50S\",\n            METHOD[\"Transverse Mercator\",\n                ID[\"EPSG\",9807]],\n            PARAMETER[\"Latitude of natural origin\",0,\n                ANGLEUNIT[\"degree\",0.0174532925199433],\n                ID[\"EPSG\",8801]],\n            PARAMETER[\"Longitude of natural origin\",117,\n                ANGLEUNIT[\"degree\",0.0174532925199433],\n                ID[\"EPSG\",8802]],\n            PARAMETER[\"Scale factor at natural origin\",0.9996,\n                SCALEUNIT[\"unity\",1],\n                ID[\"EPSG\",8805]],\n            PARAMETER[\"False easting\",500000,\n                LENGTHUNIT[\"metre\",1],\n                ID[\"EPSG\",8806]],\n            PARAMETER[\"False northing\",10000000,\n                LENGTHUNIT[\"metre\",1],\n                ID[\"EPSG\",8807]]],\n        CS[Cartesian,2],\n            AXIS[\"easting\",east,\n                ORDER[1],\n                LENGTHUNIT[\"metre\",1]],\n            AXIS[\"northing\",north,\n                ORDER[2],\n                LENGTHUNIT[\"metre\",1]],\n        ID[\"EPSG\",28350]],\n    VERTCRS[\"Instantaneous Water Level Height\",\n        VDATUM[\"Instantaneous Water Level\"],\n        CS[vertical,1],\n            AXIS[\"up\",up,\n                LENGTHUNIT[\"metre\",1]],\n        ID[\"EPSG\",5829]]]\nData axis to CRS axis mapping: 1,2,3\nOrigin = (518748.000000000000000,7718414.000000000000000)\nPixel Size = (1.000000000000000,-1.000000000000000)\nMetadata:\n  AREA_OR_POINT=Point\n  BagVersion=1.6.2\n  BAG_DATETIME=2019-03-27T05:06:54Z\nCorner Coordinates:\nUpper Left  (  518748.000, 7718414.000) (117d10'47.84\"E, 20d38' 0.23\"S)\nLower Left  (  518748.000, 7716814.000) (117d10'47.91\"E, 20d38'52.28\"S)\nUpper Right (  520668.000, 7718414.000) (117d11'54.19\"E, 20d38' 0.16\"S)\nLower Right (  520668.000, 7716814.000) (117d11'54.26\"E, 20d38'52.21\"S)\nCenter      (  519708.000, 7717614.000) (117d11'21.05\"E, 20d38'26.22\"S)\nBand 1 Block=1920x1 Type=Float32, ColorInterp=Undefined\n  Description = elevation\n  Min=-1.758 Max=21.531 \n  NoData Value=1e+06\nBand 2 Block=1920x1 Type=Float32, ColorInterp=Undefined\n  Description = uncertainty\n  Min=0.000 Max=23.503 \n  NoData Value=1e+06\n```",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "jazzband/django-axes",
+   "license": "MIT",
+   "instance_id": "jazzband__django-axes-1033",
+   "commit": "d3fc47b05b8d9cd552a744f051537e3fe68eb3f4",
+   "created": "2023-04-14",
+   "issue": "`AXES_SENSITIVE_PARAMETERS` doesn't affect database handler logs\nHello!\nI encountered an issue when attempting to utilize the `AXES_SENSITIVE_PARAMETERS` configuration in order to prevent usernames from being written into our log files, even though I added the setting like so:\n```python\nAXES_SENSITIVE_PARAMETERS = [\"username\"]\n```\nWhenever a login attempt fails a log is still being written:\n![image](https://user-images.githubusercontent.com/107052238/221629353-c4cf3263-4e21-4565-941d-f0846bc9843e.png)\n\nI might've misunderstood how it works, but I did some debugging and found the following:\n1. Inside `axes.handlers.database.py` some of the WARN logs are being written using the `client_str` variable\n2. The `client_str` variable is produced from the `get_client_str` function in `axes.helpers.py`\n3. In `get_client_str`, lines 298-302 should be replaced with a call to `get_query_str`, which does the same thing but also \"cleanses\" the dictionary, using the `AXES_SENSITIVE_PARAMETERS ` configuration value.\n\nI'd love some feedback whether I misunderstood the usage of this configuration, or is this an actual issue,\nThanks! Shai.",
+   "install": [
+    "-q -r requirements-test.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "pimutils/todoman",
+   "license": "ISC",
+   "instance_id": "pimutils__todoman-541",
+   "commit": "29091869d1c56e37c8fd596700d59e9bee006082",
+   "created": "2023-09-06",
+   "issue": "categories with diacritics not handled well\nSteps to reproduce:\n1. Create a new task via interactive mode and set its category to `ý`.\n2. Run `todo list -c ý`\n3. The task is not listed.\n\nI have tried setting `🤷` as a category as well to check whether it could be some more general encoding error, but this works.\n\nI am using version 4.3.1 from the Void Linux repository.\n",
+   "install": [
+    "-q -e .[test]",
+    "-q pytz"
+   ]
+  },
+  {
+   "repo": "gorakhargosh/watchdog",
+   "license": "Apache-2.0",
+   "instance_id": "gorakhargosh__watchdog-946",
+   "commit": "d2837e9451d1717875f7e477f5f4b6a20882cbc1",
+   "created": "2023-02-22",
+   "issue": "watchmedo auto-restart behavior change with 2.1.9\nWe were using `watchmedo auto-restart` to call mypy and some flake8 tooling upon file changes. With the changes introduced by https://github.com/gorakhargosh/watchdog/pull/896, these processes re-run continually every time they exit whereas before they were re-ran upon a watched file/directory change.\n\nThe name `auto-restart` makes me believe that this is actually desirable behavior and perhaps we were misusing that sub-command, however there doesn't appear to be an alternative to get the behavior we once had. `watchmedo shell-command` only runs the command on change with no option to run it once _and also_ upon watched file change.\n\nIs there a way to add a flag to `auto-restart` which only restarts on an exit code, or maybe a way to use `shell-command` to call the command initially and then repeat on a file change?",
+   "install": [
+    "-q -e .",
+    "-q -r requirements-tests.txt"
+   ]
+  },
+  {
+   "repo": "praw-dev/praw",
+   "license": "BSD-2-Clause",
+   "instance_id": "praw-dev__praw-1994",
+   "commit": "6f3ee5cc0063c1161fba20b7df8c0ddf73c16a38",
+   "created": "2023-11-09",
+   "issue": "Support for new reddit share link\n### Describe the solution you'd like\n\nWithin the past couple of weeks, reddit seems to have made a new format for their share links.\n\nNormally, when you click share -> copy link, you would get a link like the following:\nhttps://www.reddit.com/r/space/comments/15llt1x/two_consecutive_solar_flares_send_potential/?ref=share&ref_source=link\n\nHowever, on mobile, you now get links like the following:\nhttps://reddit.com/r/space/s/skZgKbbMDq\nThe string after s/ changes every time you share the link, even if it is the same account on the same post.\n\nWhen resolving this link, it takes you to the original share link except with a share_id=<string> query on the end:\nhttps://www.reddit.com/r/space/comments/15llt1x/two_consecutive_solar_flares_send_potential/?share_id=T-5Gge1AFaeZCVqp2sW_N\n\nSupport for using this new link would be helpful.\n\n\n\n### Describe alternatives you've considered\n\nCurrently, I have had to use requests to follow the new share link in order to get the original link from headers -> location in order to use praw/asyncpraw. \n\n### Additional context\n\n_No response_",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "ResearchObject/ro-crate-py",
+   "license": "Apache-2.0",
+   "instance_id": "researchobject__ro-crate-py-149",
+   "commit": "1e4687a0fb07a56e426a0cb876300de38e54e09c",
+   "created": "2023-03-27",
+   "issue": "Allow to attach partials to a crate?\nHi,\n\nFor Autosubmit, since the workflow configuration doesn't contain the information needed for RO-Crate, I [used](https://earth.bsc.es/gitlab/es/autosubmit/-/merge_requests/317) the exact same approach from [COMPSs](https://github.com/bsc-wdc/compss/blob/9e79542eef60afa9e288e7246e697bd7ac42db08/compss/runtime/scripts/system/provenance/generate_COMPSs_RO-Crate.py) and asked users to provide a YAML file with authors & license.\n\nThen I create the objects and attach/add to the RO-Crate-py object.\n\nThe implementation in Autosubmit is similar, but not identical to COMPSs. Other workflow managers with similar need may craft yet another way of doing the same.\n\nIt would be nice if there was a way to load RO-Crate-py entities directly from a dictionary/YAML data. Something like\n\n```py\n\nfrom rocrate.entities.person import Person\n\ncrate = ROCrate()\n\nwith open('') as f:\n  yaml_content = parser.safe_load(f)\n\nfor author in yaml_content['authors']:\n  crate.add(Person.load_from_dict(author)\n```\n\nNot sure how to validate the format of the entities... maybe instead of YAML receive JSON-LD directly, or provide a tool/script to read SPARQL+SHACL, etc.?\n\nCheers\nBruno",
+   "install": [
+    "-q -e .",
+    "-q pytest"
+   ]
+  },
+  {
+   "repo": "ipython/traitlets",
+   "license": "BSD-3-Clause",
+   "instance_id": "ipython__traitlets-670",
+   "commit": "191ff75e93d56446b2c051f4dbb33e2f0e7be71d",
+   "created": "2021-08-17",
+   "issue": "Single list element interpreted as string => error\nReported on JupyterLab Gitter by @mlucool\n\n> Hello. What's the correct way to pass --LabApp.extra_labextensions_path=/path/to/dir on the CLI when there is exactly one extra path? Passing that gives \"The 'app_dir' trait of a LabApp instance expected a unicode string, not the NoneType None.\", but if I do --LabApp.extra_labextensions_path=/path/to/dir --LabApp.extra_labextensions_path=/dev/null it works as expected. More generally, how do you pass a traitlet list of a single value via CLI?\n\nI opened #667 with a unit test that fails.",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "feature-engine/feature_engine",
+   "license": "BSD-3-Clause",
+   "instance_id": "feature-engine__feature_engine-794",
+   "commit": "9379922afabd397fce500a38ca44c94f01a045d5",
+   "created": "2024-08-23",
+   "issue": "yeo-johnson inverse transform throws an erro\n```\nInvalidIndexError                         Traceback (most recent call last)\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\series.py:1289, in Series.__setitem__(self, key, value)\n   1288 try:\n-> 1289     self._set_with_engine(key, value, warn=warn)\n   1290 except KeyError:\n   1291     # We have a scalar (or for MultiIndex or object-dtype, scalar-like)\n   1292     #  key that is not present in self.index.\n\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\series.py:1361, in Series._set_with_engine(self, key, value, warn)\n   1360 def _set_with_engine(self, key, value, warn: bool = True) -> None:\n-> 1361     loc = self.index.get_loc(key)\n   1363     # this is equivalent to self._values[key] = value\n\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\indexes\\range.py:418, in RangeIndex.get_loc(self, key)\n    417     raise KeyError(key)\n--> 418 self._check_indexing_error(key)\n    419 raise KeyError(key)\n\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\indexes\\base.py:6059, in Index._check_indexing_error(self, key)\n   6056 if not is_scalar(key):\n   6057     # if key is not a scalar, directly raise an error (the code below\n   6058     # would convert to numpy arrays and raise later any way) - GH29926\n-> 6059     raise InvalidIndexError(key)\n\nInvalidIndexError: 64      True\n682     True\n960     True\n1384    True\n1100    True\n        ... \n763     True\n835     True\n1216    True\n559     True\n684     True\nName: LotArea, Length: 1022, dtype: bool\n\nDuring handling of the above exception, another exception occurred:\n\nIndexingError                             Traceback (most recent call last)\nCell In [21], line 1\n----> 1 train_unt = tf.inverse_transform(train_t)\n      2 test_unt = tf.inverse_transform(test_t)\n\nFile c:\\users\\sole\\documents\\repositories\\feature_engine\\feature_engine\\transformation\\yeojohnson.py:181, in YeoJohnsonTransformer.inverse_transform(self, X)\n    178 X = self._check_transform_input_and_state(X)\n    180 for feature in self.variables_:\n--> 181     X[feature] = self._inverse_transform_series(\n    182         X[feature], lmbda=self.lambda_dict_[feature]\n    183     )\n    185 return X\n\nFile c:\\users\\sole\\documents\\repositories\\feature_engine\\feature_engine\\transformation\\yeojohnson.py:195, in YeoJohnsonTransformer._inverse_transform_series(self, X, lmbda)\n    193     x_inv[pos] = np.exp(X[pos]) - 1\n    194 else:  # lmbda != 0\n--> 195     x_inv[pos] = np.power(X[pos] * lmbda + 1, 1 / lmbda) - 1\n    197 # when x < 0\n    198 if lmbda != 2:\n\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\series.py:1329, in Series.__setitem__(self, key, value)\n   1324     raise KeyError(\n   1325         \"key of type tuple not found and not a MultiIndex\"\n   1326     ) from err\n   1328 if com.is_bool_indexer(key):\n-> 1329     key = check_bool_indexer(self.index, key)\n   1330     key = np.asarray(key, dtype=bool)\n   1332     if (\n   1333         is_list_like(value)\n   1334         and len(value) != len(self)\n   (...)\n   1339         #  _where call below\n   1340         # GH#44265\n\nFile ~\\Documents\\Repositories\\envs\\fe_not\\lib\\site-packages\\pandas\\core\\indexing.py:2662, in check_bool_indexer(index, key)\n   2660 indexer = result.index.get_indexer_for(index)\n   2661 if -1 in indexer:\n-> 2662     raise IndexingError(\n   2663         \"Unalignable boolean Series provided as \"\n   2664         \"indexer (index of the boolean Series and of \"\n   2665         \"the indexed object do not match).\"\n   2666     )\n   2668 result = result.take(indexer)\n   2670 # fall through for boolean\n\nIndexingError: Unalignable boolean Series provided as indexer (index of the boolean Series and of the indexed object do not match).\n\n```\n\nError can be reproduced by applying inverse_transform to the code we currently have in the user guide as demo",
+   "install": [
+    "-q -r requirements.txt",
+    "-q -r test_requirements.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "aristanetworks/anta",
+   "license": "Apache-2.0",
+   "instance_id": "aristanetworks__anta-1000",
+   "commit": "d21e44354d0c4a84c90ebce70444a87ff04a060c",
+   "created": "2025-01-08",
+   "issue": "Silent exits when providing invalid inventory or catalog files\nWhen providing an invalid inventory or catalog file in ANTA CLI, the program exits silently without any error messages or exceptions.\n\nThis can be reproduced with:\n\n1. An invalid inventory file:\n```yaml\nanta_inventory:\n  - host: 172.20.20.101\n    name: DC1-SPINE1\n    tags: [\"SPINE\", \"DC1\"]\n```\n2. Or an invalid catalog file:\n```yaml\n- anta.tests.aaa:\n  - VerifyTacacsSourceIntf:\n      intf: Management0\n      vrf: default\n      filters:\n        tags: [\"BL\"]\n```\n\nSuggested fix is to improve exception handling in:\n- https://github.com/aristanetworks/anta/blob/v1.2.0/anta/cli/utils.py#L246\n- https://github.com/aristanetworks/anta/blob/v1.2.0/anta/cli/utils.py#L323\n\n\n",
+   "install": [
+    "-q -e .[dev]"
+   ]
+  },
+  {
+   "repo": "marshmallow-code/apispec",
+   "license": "MIT",
+   "instance_id": "marshmallow-code__apispec-904",
+   "commit": "171e2f6a5f834172e483722155666b614509fec2",
+   "created": "2024-04-22",
+   "issue": "Incorrect handling of marshmallow nested schema with allow_none=True in OpenAPI 3.1\nIf I define a marshmallow schema like this:\n```python\nfrom marshmallow import fields, Schema\n\nclass FooSchema(Schema):\n    bar = fields.Integer(required=True)\n\nclass MySchema(Schema):\n    foo = fields.Nested(FooSchema, allow_none=True)\n```\nit behaves as I intend - `MySchema` can load objects with a `foo` field that either matches `FooSchema` or is null, but `FooSchema` itself doesn't allow null values:\n```python\n>>> MySchema().loads('{\"foo\": {\"bar\": 1}}')\n{'foo': {'bar': 1}}\n>>> MySchema().loads('{\"foo\": null}')\n{'foo': None}\n>>> FooSchema().loads('null')\nmarshmallow.exceptions.ValidationError: {'_schema': ['Invalid input type.']}\n```\n\nBut if I generate an API spec with this schema, using openapi version 3.1:\n```python\nfrom apispec import APISpec\nfrom apispec.ext.marshmallow import MarshmallowPlugin\n\nspec = APISpec(\n    title=\"My API Spec\",\n    version=\"1.0.0\",\n    openapi_version=\"3.1.0\",\n    plugins=[MarshmallowPlugin()],\n)\nspec.components.schema(\"MySchema\", schema=MySchema)\n```\nthe resulting API spec is not equivalent to my marshmallow schema:\n```python\n>>> print(json.dumps(spec.to_dict()[\"components\"][\"schemas\"], indent=2))\n{\n  \"Foo\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"bar\": {\n        \"type\": \"integer\"\n      }\n    },\n    \"required\": [\n      \"bar\"\n    ]\n  },\n  \"MySchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"foo\": {\n        \"type\": [\n          \"null\"\n        ],\n        \"allOf\": [\n          {\n            \"$ref\": \"#/components/schemas/Foo\"\n          }\n        ]\n      }\n    }\n  }\n}\n```\nThis spec says that the value of `foo` _must_ be null, AND must be a `Foo` object, so in fact there is no valid input value here.\n\nI think a correct spec in this instance should contain:\n```\n{\n  \"Foo\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"bar\": {\n        \"type\": \"integer\"\n      }\n    },\n    \"required\": [\n      \"bar\"\n    ]\n  },\n  \"MySchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"foo\": {\n        \"anyOf\": [\n          {\n            \"$ref\": \"#/components/schemas/Foo\"\n          },\n          {\n            \"type\": \"null\"\n          }\n        ]\n      }\n    }\n  }\n}\n```\n\nI'm using apispec 6.3.0 and marshmallow 3.19.0",
+   "install": [
+    "-q -e .[tests]"
+   ]
+  },
+  {
+   "repo": "peopledoc/workalendar",
+   "license": "MIT",
+   "instance_id": "peopledoc__workalendar-539",
+   "commit": "60196ec815c50f8f73fe125595baacf9334e48de",
+   "created": "2020-08-21",
+   "issue": "BUG: duplicate shifted holiday in California\n``` python\nfrom workalendar.usa import California\n\ncal = California()\n\ncal.holidays(2019)\nOut[13]: \n[(datetime.date(2019, 1, 1), 'New year'),\n (datetime.date(2019, 1, 21), 'Birthday of Martin Luther King, Jr.'),\n (datetime.date(2019, 2, 18), \"Washington's Birthday\"),\n (datetime.date(2019, 3, 31), 'Cesar Chavez Day'),\n (datetime.date(2019, 4, 1), 'Cesar Chavez Day (Observed)'),  # <===============\n (datetime.date(2019, 4, 1), 'Cesar Chavez Day (Observed)'),  # <===============\n (datetime.date(2019, 5, 27), 'Memorial Day'),\n (datetime.date(2019, 7, 4), 'Independence Day'),\n (datetime.date(2019, 9, 2), 'Labor Day'),\n (datetime.date(2019, 11, 11), 'Veterans Day'),\n (datetime.date(2019, 11, 28), 'Thanksgiving Day'),\n (datetime.date(2019, 11, 29), 'Thanksgiving Friday'),\n (datetime.date(2019, 12, 25), 'Christmas Day')]\n```\n\n**Note that Cesar Chavez Day (Observed) is duplicated.**\n\nThis does not occur for 2017, 2018, 2020, and 2021. I've just tested those five years. The same issue occurs with 2019 in the CaliforniaEducation calendar.\n\nI noticed this issue because it breaks a version of my test for PR #527.",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov freezegun pandas"
+   ]
+  },
+  {
+   "repo": "liampauling/flumine",
+   "license": "MIT",
+   "instance_id": "liampauling__flumine-503",
+   "commit": "622734ce2524533e10160f28d5476efb23b227a9",
+   "created": "2021-09-17",
+   "issue": "backtesting: market_book not updating on market.closed = True\n```python\nfor market in framework.markets:\n    results = {r.selection_id: r.status for r in market.market_book.runners}\n    print(results)\n\n{38432986: 'ACTIVE', 28095515: 'REMOVED', 38235043: 'ACTIVE', 26817710: 'ACTIVE', 36775362: 'ACTIVE', 37487570: 'ACTIVE', 27207443: 'ACTIVE', 10138440: 'ACTIVE', 38648845: 'ACTIVE', 14037512: 'ACTIVE', 36753881: 'ACTIVE', 12829452: 'ACTIVE', 24075586: 'ACTIVE'}\n```\n   \nhttps://github.com/liampauling/flumine/blob/ec060b7d98a9f15ec229fab73644d5ad970e05fe/flumine/backtest/backtest.py#L118\n",
+   "install": [
+    "-q -r requirements.txt",
+    "-q -r requirements-test.txt",
+    "-q -e ."
+   ]
+  },
+  {
+   "repo": "geopandas/geopandas",
+   "license": "BSD-3-Clause",
+   "instance_id": "geopandas__geopandas-3564",
+   "commit": "785a9f35b4e3a5444c454431b172233379b5d497",
+   "created": "2025-05-12",
+   "issue": "BUG: writing/reading GeoDataFrame without geometry column to Parquet no longer gives informative error message\n#### Code Sample, a copy-pastable example\n\n```python\nimport geopandas\n\ngdf = geopandas.GeoDataFrame(\n    {\"col\": [1, 2, 3]}, geometry=geopandas.points_from_xy([1, 2, 3], [1, 2, 3]), crs=\"EPSG:4326\"\n)\ndel gdf[\"geometry\"]\n\ngdf.to_parquet(\"test_no_geometry.parquet\")\ngeopandas.read_parquet(\"test_no_geometry.parquet\")\n\n```\nUsing geopandas 0.14, this gave an informative error message:\n\n```\nIn [5]: geopandas.read_parquet(\"test_no_geometry.parquet\")\n---------------------------------------------------------------------------\nValueError                                Traceback (most recent call last)\nCell In[5], line 1\n----> 1 geopandas.read_parquet(\"test_no_geometry.parquet\")\n\nFile ~/conda/envs/geopandas-014/lib/python3.11/site-packages/geopandas/io/arrow.py:623, in _read_parquet(path, columns, storage_options, **kwargs)\n    620     except Exception:\n    621         pass\n--> 623 return _arrow_to_geopandas(table, metadata)\n\nFile ~/conda/envs/geopandas-014/lib/python3.11/site-packages/geopandas/io/arrow.py:428, in _arrow_to_geopandas(table, metadata)\n    425 geometry_columns = df.columns.intersection(metadata[\"columns\"])\n    427 if not len(geometry_columns):\n--> 428     raise ValueError(\n    429         \"\"\"No geometry columns are included in the columns read from\n    430         the Parquet/Feather file.  To read this file without geometry columns,\n    431         use pandas.read_parquet/read_feather() instead.\"\"\"\n    432     )\n    434 geometry = metadata[\"primary_column\"]\n    436 # Missing geometry likely indicates a subset of columns was read;\n    437 # promote the first available geometry to the primary geometry.\n\nValueError: No geometry columns are included in the columns read from\n            the Parquet/Feather file.  To read this file without geometry columns,\n            use pandas.read_parquet/read_feather() instead.\n```\n\nBut now with geopandas 1.0, we get:\n\n```\nIn [5]: geopandas.read_parquet(\"test_no_geometry.parquet\")\n---------------------------------------------------------------------------\nKeyError                                  Traceback (most recent call last)\nCell In[5], line 1\n----> 1 geopandas.read_parquet(\"test_no_geometry_v1.parquet\")\n\nFile ~/scipy/repos/geopandas/geopandas/io/arrow.py:771, in _read_parquet(path, columns, storage_options, bbox, to_pandas_kwargs, **kwargs)\n    765 geo_metadata = _validate_and_decode_metadata(metadata)\n    767 bbox_filter = (\n    768     _get_parquet_bbox_filter(geo_metadata, bbox) if bbox is not None else None\n    769 )\n--> 771 if_bbox_column_exists = _check_if_covering_in_geo_metadata(geo_metadata)\n    773 # by default, bbox column is not read in, so must specify which\n    774 # columns are read in if it exists.\n    775 if not columns and if_bbox_column_exists:\n\nFile ~/scipy/repos/geopandas/geopandas/io/arrow.py:900, in _check_if_covering_in_geo_metadata(geo_metadata)\n    898 def _check_if_covering_in_geo_metadata(geo_metadata):\n    899     primary_column = geo_metadata[\"primary_column\"]\n--> 900     return \"covering\" in geo_metadata[\"columns\"][primary_column].keys()\n\nKeyError: 'geometry'\n```",
+   "install": [
+    "-q -e .",
+    "-q pytest pytest-cov pytest-xdist"
+   ]
+  },
+  {
+   "repo": "aeye-lab/pymovements",
+   "license": "MIT",
+   "instance_id": "aeye-lab__pymovements-786",
+   "commit": "50b224a7a9dbf68331c931b74392ea46c34ca4a2",
+   "created": "2024-08-24",
+   "issue": "Don't extract dataset archives twice\n## Description of the problem\n\nCurrently calling something like this at the top of your notebook\n```python\ndataset = pm.Dataset('JuDo1000', path='data/JuDo1000')\ndataset.download()\n```\nwill lead to extracting the archives everytime again.\n\nThis was implemented this way before as it was the simplest way without checking that all data was correctly extracted.\n\nOf course calling\n```python\ndataset = pm.Dataset('JuDo1000', path='data/JuDo1000')\ndataset.download(extract=False)\n```\nwould handle this, but we would need to change the notebook for that.\n\n## Description of a solution\n\nIt would be much nicer to have some kind of detection in place to check if the dataset archives were already extracted.\n\nThere we would need to check at least if all files were extracted.\nI personally would feel safer if there would also be some checking if the contents were extracted correctly, because it could be that the extraction was aborted during the last file. In such a case we would have no chance in getting a waning without checking the checksums / contents of each file.",
+   "install": [
+    "-q -e .[test]"
+   ]
+  },
+  {
+   "repo": "theacodes/nox",
+   "license": "Apache-2.0",
+   "instance_id": "theacodes__nox-434",
+   "commit": "56c7d56f656c032a98ad17a0924893c338a842e6",
+   "created": "2021-06-03",
+   "issue": "Regression: Garbled error message when session not found\n<!-- Thank you for filing a bug! Please feel free to answer as much or as little of this template as you can. -->\n\n**Describe the bug**\nNox prints a garbled error message when a session is not found.\n\nMore precisely, instead of the offending session name, Nox prints the representation of an AST tree.\n\nThis is a regression on the main branch, no release is affected.\n\n**How to reproduce**\nIn the Nox repository, pass a bogus session name.\n\n```python\n$ nox -s bogus\nnox > Error while collecting sessions.\nnox > Sessions not found: Module(body=[Expr(value=Name(id='bogus', ctx=Load()))], type_ignores=[])\n```\n\n**Expected behavior**\n```python\n$ nox -s bogus\nnox > Error while collecting sessions.\nnox > Sessions not found: bogus\n```\n",
+   "install": [
+    "-q -r requirements-test.txt",
+    "-q -e .[tox_to_nox]"
+   ]
+  },
+  {
+   "repo": "yukinarit/pyserde",
+   "license": "MIT",
+   "instance_id": "yukinarit__pyserde-486",
+   "commit": "a517254b18b2927348b94f59de095ce873abe101",
+   "created": "2024-03-04",
+   "issue": "Provide a way to disable `datetime` being converted to `str`\nCurrently, https://github.com/yukinarit/pyserde/blob/35901de31a8b135c777710d5388c8f5a0f11dc66/serde/se.py#L383-L384 converts `datetime` to an ISO string unconditionally. This makes the `msgpack` serializer unable to convert `datetime` to its [extension type](https://github.com/msgpack/msgpack/blob/master/spec.md#timestamp-extension-type) in the spec. It would be nice to have a flag to disable this convertion and let the serializer handle it.",
+   "install": [
+    "-e . -q",
+    "-q pytest pytest-cov pyyaml msgpack numpy mypy tomli-w more-itertools jaxtyping jedi sqlalchemy"
+   ]
+  },
+  {
+   "repo": "pallets/jinja",
+   "license": "BSD-3-Clause",
+   "instance_id": "pallets__jinja-1665",
+   "commit": "fbc3a696c729d177340cc089531de7e2e5b6f065",
+   "created": "2022-05-02",
+   "issue": "What's wrong with this Jinja template when using {% elif %}\nI have the following **Jinja** template:\n\n```jinja\n{% if new_data_set_created is defined %}\n    {% if new_data_set_created == True %}\n        The new image data set <strong>{{ form_data[\"data_set_name\"] }}</strong> has been created.\n        {% set form_data = {\"data_set_name\": \"\", \"client\": \"\", \"project\": \"\"} %}\n    {% else %}\n        The new image data set <strong>{{ form_data[\"data_set_name\"] }}</strong> could not be created.<br />\n    {% endif %}\n{% elif deleted_data_set is defined %}\n    The image data set <strong>{{ deleted_data_set }}</strong> has been deleted from DB and from disk.\n    {% set form_data = {\"data_set_name\": \"\", \"client\": \"\", \"project\": \"\"} %}\n{% else %}\n    {% set form_data = {\"data_set_name\": \"\", \"client\": \"\", \"project\": \"\"} %}\n{% endif %}\n```\n\nHowever, when rendering this template via **Flask** I get the error message that `form_data` in line 3 of this code section is undefined (which is not the case, I double-checked that):\n\n    jinja2.exceptions.UndefinedError: 'form_data' is undefined\n\nNow when I remove the `elif` block from that code section above (i.e. lines 8-10) then the very same template does work again and line 3 does not lead to an error any more.\n\nI am calling this template like so:\n\n```python\nreturn render_template(\n    \"image-data-sets.html\",\n    new_data_set_created=True,\n    form_data=request.form,\n    data_sets=ImageDataSet.query.all(),\n    clients=clients,\n)\n```\n\nI double-checked that `request.form` (and thus `form_data` within the template) is not `None`. And as said, I don't make any changes to this call, I just remove those lines from the template and then it's working.\n\nSo my question: Why does removing the `elif` block fix this issue, and why is this error raised in the first place? What's wrong with my `if-elif-else-endif` block? Is this a bug or am I missing something?",
+   "install": [
+    "-q -e .",
+    "-q -r requirements/tests.txt"
+   ]
+  },
+  {
+   "repo": "wtforms/wtforms",
+   "license": "BSD-3-Clause",
+   "instance_id": "wtforms__wtforms-615",
+   "commit": "9cc7c7f4d32c8e69c67460e8b8b2aa5ed411da2e",
+   "created": "2020-06-01",
+   "issue": "DataRequired and InputRequired do not add required attribute to RadioField objects\n  When adding a `DataRequired` or `InputRequired` validator to a `RadioField`, the `required` attribute of the `input` tag.\n\nHere's the function I wrote that reveals the problem:\n\n```python\n    @bp.route('/<string:slug>/survey', methods=['GET', 'POST'])\n    def survey(slug):\n        survey = Survey.query.filter_by(slug=slug).first_or_404()\n        questions = survey.questions\n        for question in questions:\n            if question.category == 'word':\n                field = StringField(question.question, validators=[InputRequired()])\n            elif question.category == 'likert':\n                choices = [('1', 'Strongly Agree'),\n                           ('2', 'Agree'),\n                           ('3', 'Neutral'),\n                           ('4', 'Disagree'),\n                           ('5', 'Strongly Disagree')]\n                field = RadioField(question.question, choices=choices, validators=[InputRequired()])\n            setattr(FlaskForm, str(question.id), field)\n        setattr(FlaskForm, 'submit', SubmitField('Submit'))\n        form = FlaskForm()\n        if form.validate_on_submit():\n            response = Response(survey=survey)\n            db.session.add(response)\n            for question in questions:\n                answer = Answer(question=question, response=response)\n                field = getattr(form, str(question.id))\n                if question.category == 'word':\n                    answer.answer = field.data\n                elif question.category == 'likert':\n                    choices = {'1': 'Strongly Agree',\n                               '2': 'Agree',\n                               '3': 'Neutral',\n                               '4': 'Disagree',\n                               '5': 'Strongly Disagree'}\n                    answer.answer = choices[field.data]\n                db.session.add(answer)\n            db.session.commit()\n            with open('app/static/ty.txt', 'r') as f:\n                ty = [x.strip() for x in f.readlines()]\n            return render_template('ty.html', ty=ty)\n        return render_template('survey.html', form=form, questions=questions)\n```\n\nI understand there might be other issues with the above (such as me being informed I should subclass FlaskForm).\n\nThe above function gives the following `input` tag for a `StringField`:\n\n```html\n    <input class=\"form-control\" id=\"4\" name=\"4\" required=\"\" type=\"text\" value=\"\">\n```\n\nThis is the `input` tag for a `RadioField`:\n\n```html\n    <input id=\"1-0\" name=\"1\" type=\"radio\" value=\"1\">\n```\n\nWhile in the browser's debugger, if I edit the above to `<input id=\"1-0\" name=\"1\" type=\"radio\" value=\"1\" required=\"\">`, the radio button requires a selection.",
+   "install": [
+    "-q -e .[email] pytest babel"
+   ]
+  },
+  {
+   "repo": "Delgan/loguru",
+   "license": "MIT",
+   "instance_id": "delgan__loguru-1236",
+   "commit": "37f44eda5555ffed3b4c581925650fb939e55b94",
+   "created": "2024-11-21",
+   "issue": "How to escape `\\` before tag\nIn my server application, i'm using loguru logger to log messages from client. But in some case, the log failed with the error: https://github.com/nonebot/adapter-onebot/issues/74 `ValueError: Closing tag \"</le>\" has no corresponding opening tag`\n\nHere is the example of the case:\n\n```python\nmessage = r\"\\\\<le>test</le>\"\nlogger.opt(colors=True).info(message)\n```\n\nIt seems double `\\` cannot escape the escape before tag according to the ansi parser. how can i escape this message currectly?\n\nhttps://github.com/Delgan/loguru/blob/e1f48c91cf2646b6429020f784881cd200663114/loguru/_colorizer.py#L223-L232",
+   "install": [
+    "-q -e \".[dev]\""
    ]
   }
  ]

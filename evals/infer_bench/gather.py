@@ -135,7 +135,9 @@ class Project:
         shutil.rmtree(self.repo / ".git" / "logs", ignore_errors=True)
         git("reflog", "expire", "--expire=now", "--all")
         git("gc", "-q", "--prune=now")
-        pip = lambda *a: self.run("python", "-m", "pip", "install", "-q", "--retries", "10", "--timeout", "60", *a, setup=True, timeout=1800)  # noqa: E731
+        none = {"CC": "false", "CXX": "false", "FC": "false", "CARGO": "false"}  # the same environment with and without a compiler
+        pip = lambda *a: self.run("python", "-m", "pip", "install", "-q", "--retries", "10", "--timeout", "60", *a,  # noqa: E731
+                                  setup=True, timeout=1800, **none)
         installs = self.spec.get("install")  # the dataset's own commands, where it has them
         steps = ([("pytest", "setuptools<81", "wheel"), *map(shlex.split, installs)] if installs
                  else [PACKAGES, ("--no-build-isolation", "-e", ".")])
@@ -147,6 +149,15 @@ class Project:
         _, out = self.run("python", "-m", "pytest", "-q", "-x", "--co", timeout=120)
         git("checkout", "-q", ".")
         (self.dir / "ready").write_text((out.strip().splitlines() or ["no output"])[-1] + "\n")
+
+
+def prepared(project: Project) -> str | None:
+    """What went wrong, so that one repository's failure does not hide the next one's."""
+    try:
+        project.prepare()
+    except (RuntimeError, subprocess.CalledProcessError) as e:
+        why = f"{e} {getattr(e, 'stderr', None) or ''}".strip()
+        return why if project.spec["repo"] in why else f"{project.spec['repo']}: {why}"
 
 
 def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random,
@@ -352,7 +363,9 @@ def cmd(args) -> int:
     projects = [Project(p, work, python, claude, box) for p in known[:args.sessions][slice(*shard(args.shard))]]
     work.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(Project.prepare, projects))
+        failed = [f for f in pool.map(prepared, projects) if f]
+    if failed:
+        raise SystemExit(f"infer-bench: {len(failed)} of {len(projects)} repositories cannot be prepared here:\n" + "\n".join(failed))
     for p in projects:
         print(f"{p.name}: {(p.dir / 'ready').read_text().strip()}", flush=True)
     if args.prepare:

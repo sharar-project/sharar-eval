@@ -1473,3 +1473,19 @@ def test_the_user_is_asked_again_when_its_thinking_took_the_room(tmp_path, monke
     assert gather.next_message("http://x", "m", project, [], random.Random(0), "low", 8000)[1] == "Add a flag for it."
     assert len({b["seed"] for b in bodies}) == 3 and bodies[0]["reasoning_effort"] == "low" and "chat_template_kwargs" not in bodies[0]
     assert bodies[0]["max_tokens"] == 9000
+
+
+def test_every_repository_that_cannot_be_prepared_is_named(tmp_path, monkeypatch):
+    from evals.infer_bench import gather, sandbox
+    (tmp_path / "projects.json").write_text(json.dumps({"projects": [{"repo": f"o/{n}"} for n in "abc"]}))
+    monkeypatch.setattr(gather, "PROJECTS", tmp_path / "projects.json")
+    monkeypatch.setattr(sandbox, "choose", lambda kind, python: None)
+
+    def prepare(self):
+        if self.name != "b":
+            raise RuntimeError(f"{self.spec['repo']}: no compiler")
+    monkeypatch.setattr(gather.Project, "prepare", prepare)
+    with pytest.raises(SystemExit) as e:
+        run.main(["gather", "--prepare", "--sessions", "3", "--out", str(tmp_path / "set"), "--work", str(tmp_path / "work"),
+                  "--python", sys.executable, "--claude", sys.executable])
+    assert "2 of 3" in str(e.value) and "o/a: no compiler" in str(e.value) and "o/c: no compiler" in str(e.value)
