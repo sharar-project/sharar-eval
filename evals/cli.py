@@ -39,6 +39,7 @@ COMMANDS = {
     "identity": ("evals.identity", [], "exact greedy output identity between two servers"),
     "tts": ("evals.tts_eval", [], "test-time scaling on MATH-500"),
     "agent-traffic": ("evals.agent_traffic", [], "record an agent's traffic and check its tool calls"),
+    "infer-bench": ("evals.infer_bench.run", [], "speed on recorded multi-turn sessions, as a frontier (docs/infer-bench.md)"),
 }
 
 

@@ -61,7 +61,8 @@ from evals.accuracy_eval import SERVER, add_request_args, apply_request_args, mc
 REPO = Path(__file__).resolve().parent.parent
 PACKAGE = Path(__file__).resolve().parent
 # What the package ships (pyproject.toml's packages and package-data): the files evals_tree hashes.
-SHIPPED = ("**/*.py", "datasets.sha256", "workloads/*.json", "workloads/bench/*.yaml", "speed/data/*")
+SHIPPED = ("**/*.py", "datasets.sha256", "workloads/*.json", "workloads/bench/*.yaml", "infer_bench/*.json",
+           "infer_bench/subjects.txt", "speed/data/*")
 SHARD = 100
 # task name: (module, module task, loader options)
 TASKS = {
