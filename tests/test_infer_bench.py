@@ -1446,14 +1446,15 @@ def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkey
                         or {"turns": 0, "output_tokens": 0, "kind": about["kind"], "copied": 0, "thinking": 0, "copied_reply": 0, "sessions": []})
     known = [{"repo": f"o/{n}"} for n in "abcd"]
 
-    def ended(name, end, model="m", size=100_000):
+    def ended(name, end, model="m"):
         d = tmp_path / "rec" / name
         d.mkdir(parents=True, exist_ok=True)
-        (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}, "messages": [{"prompt_tokens": size}]}))
+        (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}}))
     for name, end in (("d", gather.COMPLETE), ("c", gather.COMPLETE), ("a", "one message took over 5400 s"), ("b", gather.COMPLETE)):
         ended(name, end)
     assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote == {"repos": ["o/b", "o/c"], "kind": "mixed", "model": "m"}
-    ended("a", "the agent failed: Prompt is too long", size=238_000)
+    monkeypatch.setattr(gather, "last_usage", lambda rec: [{"prompt_tokens": 216_000, "completion_tokens": 9000 if rec.name == "a" else 10}])
+    ended("a", "the agent failed: Prompt is too long")
     assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote["repos"] == ["o/a", "o/b"]
     ended("b", gather.COMPLETE, "another")
     with pytest.raises(SystemExit, match="not all recorded the same way"):
@@ -1519,7 +1520,7 @@ def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypa
         return 0, json.dumps({"is_error": len(room) == 2, "result": said if len(room) == 2 else "done"})
     monkeypatch.setattr(project, "run", ran)
     monkeypatch.setattr(gather, "next_message", lambda *a: ("open", "go on"))
-    monkeypatch.setattr(gather, "last_prompt", lambda rec: size - 10_000 if len(room) < 2 else size)
+    monkeypatch.setattr(gather, "last_usage", lambda rec: [{"prompt_tokens": size - 10_000, "completion_tokens": 0 if len(room) < 2 else 10_000}])
     args = SimpleNamespace(out=tmp_path, url=server, user_url=None, user_effort="off", user_thinking_tokens=0, seed=0, limit=262_144,
                            tokens=240_000, hours=1)
     assert gather.record(project, args, {"kind": "mixed", "model": "m", "user_model": "m"})["end"] == end

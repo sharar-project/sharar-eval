@@ -244,12 +244,12 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
 
 
 def filled(size: int, limit: int, said: str) -> bool:
-    """Whether what the agent stopped with says that its window, `size` of `limit` tokens in use, has no room left."""
+    """Whether what the agent stopped with says that its window, `size` of `limit` tokens in use (used()), has no room left."""
     return size >= FULL * limit and bool(re.search(r"too long|context (length|window)|max_tokens", said))
 
 
-def complete(session: dict, limit: int) -> bool:
-    return session["end"] == COMPLETE or bool(session["messages"]) and filled(session["messages"][-1]["prompt_tokens"], limit, session["end"])
+def complete(session: dict, limit: int, rec: Path) -> bool:
+    return session["end"] == COMPLETE or filled(used(rec), limit, session["end"])
 
 
 def record(project: Project, args, about: dict) -> dict:
@@ -288,7 +288,7 @@ def record(project: Project, args, about: dict) -> dict:
             print(f"{time.strftime('%T')} {project.name}: message {len(log)} ({move}), {result.get('num_turns')} steps, {size} tokens", flush=True)
             closing = str(result.get("result") or "")
             seen.append((said, f"{closing[:6000]}\n\nChanged so far:\n{changed.strip() or 'nothing'}"))
-            if size >= args.tokens or result.get("is_error") and filled(size, args.limit, closing):
+            if size >= args.tokens or result.get("is_error") and filled(used(rec), args.limit, closing):
                 end = COMPLETE
             elif code is None:
                 end = f"one message took over {MESSAGE_S} s"
@@ -305,7 +305,16 @@ def record(project: Project, args, about: dict) -> dict:
 
 
 def last_prompt(rec: Path) -> int:
-    return max((anthropic.usage(gzip.decompress(f.read_bytes()))["prompt_tokens"] for f in sorted(rec.glob("*.resp.gz"))[-4:]), default=0)
+    return max((u["prompt_tokens"] for u in last_usage(rec)), default=0)
+
+
+def used(rec: Path) -> int:
+    """Tokens in the window after the last replies: one long reply can end a session well before its last prompt was full."""
+    return max((u["prompt_tokens"] + u["completion_tokens"] for u in last_usage(rec)), default=0)
+
+
+def last_usage(rec: Path) -> list[dict]:
+    return [anthropic.usage(gzip.decompress(f.read_bytes())) for f in sorted(rec.glob("*.resp.gz"))[-4:]]
 
 
 # ---------------------------------------------------------------- recording -> set
@@ -464,7 +473,7 @@ def finish(out: Path, known: list[dict], n: int, limit: int) -> int:
     for spec in known:
         done = out / "rec" / spec["repo"].split("/")[1] / "session.json"
         if done.exists():
-            (found if complete(e := json.loads(done.read_text()), limit) else left).append((spec, e))
+            (found if complete(e := json.loads(done.read_text()), limit, done.parent) else left).append((spec, e))
     if left:
         print("left out: " + "; ".join(f"{s['repo']} ({e['end']})" for s, e in left))
     if not found:
