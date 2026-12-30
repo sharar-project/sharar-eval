@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -42,7 +43,7 @@ KINDS = ("new", "mixed", "copied")
 MESSAGES = {1024: 4, 2048: 5, 4096: 6, 8192: 8, 16384: 10}  # of the user in a chat, about
 ASKS = {"chat": {1024: 6, 2048: 8, 4096: 9, 8192: 12, 16384: 15}, "agent": {16384: 6, 32768: 10, 65536: 18, 131072: 34}}  # subjects dealt to a `new` session
 TRIES = 3
-SHORT = 0.5  # of its length: a session whose last fitting prompt is below this jumped over it, and is recorded again
+SHORT = 0.7  # of its length: a last fitting prompt below this is nearer to the next shorter length, and the session is recorded again
 REPLY_TOKENS = 16_384  # thinking included
 SYSTEM = "You are a coding assistant in a chat window."
 SIZE = " An answer has room for about {words} words, code included: ask for something of that size."
@@ -58,7 +59,7 @@ Write as a busy developer types: direct, specific, one to three sentences, no gr
 code yourself: where a message comes with code, it is put under your text. The chat keeps going, so never wrap it up, and do not repeat \
 an earlier request.{size} Reply with the message to the assistant and nothing else."""
 CHAT = {  # as gather.KINDS: what the user is told, how it opens, its moves; `code` marks those that come with code pasted under them
-    "new": (gather.KINDS["new"][0].replace("the agent", "the assistant") + " Everything is written in the reply; there are no files.",
+    "new": (gather.KINDS["new"][0].removesuffix(gather.STRAIGHT).replace("the agent", "the assistant") + " Everything is written in the reply; there are no files.",
             gather.KINDS["new"][1], gather.NEW),
     "mixed": ("", "Write your first message: put the problem in your own words and ask for a fix. The code below goes under your message.",
               {**gather.MOVES, "code": (5, "Turn to the code below, which goes under your message: say what you want changed, added or explained in it.")}),
@@ -215,11 +216,14 @@ def prompts(rec: Path) -> list[int]:
     return [u["prompt_tokens"] for f in sorted(rec.glob("*.resp.gz")) if (u := gather.usage_of(f))["completion_tokens"]]
 
 
-def short(rec: Path, tokens: int) -> str | None:
-    """Why the recording is no session of its length."""
+def short(rec: Path, tokens: int, kind: str) -> str | None:
+    """Why the recording is no session of its length: it stops well before, or before the first thing asked for is done. A `mixed`
+    session may stop within its fix (Claude Code's take 20K tokens and more): reading and editing are that work already."""
     fit = [p for p in prompts(rec) if p <= tokens]
     if max(fit, default=0) < SHORT * tokens or len(fit) < 2:
         return f"{len(fit)} turns fit in {tokens} tokens, the last at {max(fit, default=0)}"
+    if kind != "mixed" and json.loads((rec / "session.json").read_text())["messages"][0]["prompt_tokens"] > tokens:
+        return f"nothing asked for was done within {tokens} tokens"
 
 
 def done(rec: Path) -> dict | None:
@@ -227,7 +231,7 @@ def done(rec: Path) -> dict | None:
     if not (rec / "session.json").exists():
         return None
     s = json.loads((rec / "session.json").read_text())
-    return s if s["end"] == gather.COMPLETE and not short(rec, s["about"]["target_tokens"]) else None
+    return s if s["end"] == gather.COMPLETE and not short(rec, s["about"]["target_tokens"], s["about"]["kind"]) else None
 
 
 def one(slot: dict, project: gather.Project, args, common: dict) -> str | None:
@@ -235,7 +239,8 @@ def one(slot: dict, project: gather.Project, args, common: dict) -> str | None:
     rec, why = Path(args.out) / "rec" / project.name, None
     if done(rec):
         return None
-    for i in range(TRIES):
+    before = len(list((Path(args.out) / "failed").glob(f"{project.name}.*")))  # a job that is started again draws anew
+    for i in range(before, before + TRIES):
         if rec.exists():  # a failed try, or a job that was stopped
             aside = Path(args.out) / "failed"
             aside.mkdir(exist_ok=True)
@@ -245,14 +250,15 @@ def one(slot: dict, project: gather.Project, args, common: dict) -> str | None:
         try:
             about = {**common, **{k: v for k, v in slot.items() if k != "project"}, "try": i}
             if i and "asks" in slot:  # the subject may have been the trouble
-                about["asks"] = slot["asks"][i:] + slot["asks"][:i]
+                at = i % len(slot["asks"])
+                about["asks"] = slot["asks"][at:] + slot["asks"][:at]
             if slot["setting"] == "chat":
                 s = chat(project, args, about)
             else:
                 if why := gather.prepared(project):
                     continue
                 s = gather.record(project, args, about)
-            why = short(rec, slot["target_tokens"]) if s["end"] == gather.COMPLETE else s["end"]
+            why = short(rec, slot["target_tokens"], slot["kind"]) if s["end"] == gather.COMPLETE else s["end"]
         except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
             why = f"{type(e).__name__}: {e} {getattr(e, 'stderr', None) or ''}".strip()
         print(f"{time.strftime('%T')} {project.name}: {slot['target_tokens'] // 1024}K {slot['kind']} {slot['setting']}, {why or 'done'}", flush=True)
@@ -335,4 +341,8 @@ def finish(out: Path, slots: list[dict]) -> int:
         print(f"{key[0] // 1024:>5}K {key[1]:<7} {key[2]:<7} {f'{len(x)}/{n}':>8} " + (
             f"{min(s['end_tokens'] for s in x):>8}-{max(s['end_tokens'] for s in x):<8} {mean('turns'):>7.1f} {mean('user_messages'):>8.1f} {mean('copied'):>7.0%} "
             f"{mean('thinking'):>8.0%}" if x else ""))
+    ends = Counter("not a session of its length" if end == gather.COMPLETE else end.split(":")[0] for f in (out / "failed").glob("*/session.json")
+                   for end in [json.loads(f.read_text())["end"]])
+    if ends:
+        print("\ntries that were recorded again: " + "; ".join(f"{n} x {end}" for end, n in ends.most_common()))
     return 0 if len(found) == len(slots) else 1

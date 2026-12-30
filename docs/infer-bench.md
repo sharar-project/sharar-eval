@@ -243,8 +243,9 @@ the thinking of earlier replies is not sent back, which Claude Code does. Each s
 
 The plan depends on N alone, and `--first 24` is one session of each length and kind. `--shard I/M` records a part of it with every
 length in it; parts are independent, share one `--out`, and one that was stopped goes on where it was when started again. `--write` makes the set
-and a table of what each length and kind has. A session that jumps over its length (its last fitting prompt is under half of it) or fails is recorded again, three tries in all;
-the failed ones stay in `SET/failed`. The copied share is shown and decides nothing.
+and a table of what each length and kind has. A session that stops under 70% of its length or fails is recorded again, and so is a `new` or `copied` one in which nothing
+asked for was done yet; a `mixed` one may stop within a fix. Each has three tries, the failed ones stay in `SET/failed`, and the
+table says why they failed. Thinking does not count towards a chat's length, but it is part of the replies that are replayed and timed. The copied share is shown and decides nothing.
 
 **One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
 first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
