@@ -14,7 +14,7 @@ New is not the same as hard: a learned drafter names from half (sampled thinking
 the new tokens.
 
 label() gives a turn's copied share. It makes no level: turns are mixtures, those under 30% hold a third of all copied tokens.
-A level is a kind of session, set by the work asked for (gather.KINDS, kinds.py).
+A level is a kind of session, set by the work asked for (gather.KINDS).
 """
 from __future__ import annotations
 

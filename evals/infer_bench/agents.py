@@ -364,5 +364,6 @@ def finish(cell: Path, corpus: str, engine: str, url: str, before: dict | None, 
     if s["requests"] < expected:
         s["invalid"] = [f"{s['requests']} of {expected} scored turns ran", *(s["invalid"] or [])]
     if corpus.startswith("traces:"):
-        s["set"] = sessions.set_digest(corpus)
+        m = json.loads((Path(corpus.split(":", 1)[1]).expanduser() / "manifest.json").read_text())
+        s.update(set=sessions.set_digest(corpus), kind=m.get("kind", "mixed"), copied=m.get("copied"))
     return s

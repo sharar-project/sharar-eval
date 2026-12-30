@@ -9,7 +9,7 @@ messages, the agent's closing message and which files changed. It writes the ope
 after what just happened; what kind of message comes next (its moves) is drawn from a seeded list, so that sessions do not
 drift into one habit. --kind sets the work the user asks for, and with it how much the replies copy: `new` (designs,
 explanations, new modules), `mixed` (a developer's day, from an issue on) or `copied` (files rewritten, moved and
-renamed with their text kept). kinds.py checks that they differ. Its replies are not part of the recording. The session ends when a
+renamed with their text kept). The kind is a session's level; the copied share is reported beside it and decides nothing. Its replies are not part of the recording. The session ends when a
 prompt reaches --tokens or the agent has no room for another; nothing is compacted on the way.
 
 The agent runs in a sandbox (sandbox.py: Landlock or bubblewrap): it writes only to its session's directory, reads the

@@ -194,21 +194,13 @@ New does not mean hard: a learned drafter names 53% of the new tokens of sampled
 
 **Three kinds of session.** `gather --kind new|mixed|copied` sets the work the user asks for, as SPEED-Bench's categories
 do: designs, explanations and self-contained new modules; a developer's day from an issue on (the default); or files
-rewritten, moved and renamed with their text kept. The kind comes from the work, and the measured copied share only checks it. Sessions
-cannot be sorted into levels afterwards: eight mixed ones on Qwen4 all copied 31% to 40%, and the 64 public ones 25% to
-40%. Nor can turns: those under 30% hold a third of all copied tokens.
+rewritten, moved and renamed with their text kept. The kind is the session's level, and it comes from the work alone: no measurement
+accepts, drops or relabels a session. `perf` reports each kind apart, with the share of its text that copies the context and
+the accepted length beside it as a description. Give the three sets to one run: `--corpus
+traces:SET_NEW,traces:SET_MIXED,traces:SET_COPIED`.
 
-The kinds count as levels when `infer-bench kinds --ngram RUN --learned RUN` says so, over one run with an n-gram
-drafter and one with a learned drafter on the same three sets. Its limits were set before any trial:
-
-| Limit | Holds when |
-|---|---|
-| apart | every `new` session copied less than every `mixed` one, and every `mixed` one less than every `copied` one |
-| lookup | the n-gram drafter's accepted length rises from kind to kind, and is at least 1.5 times as long on `copied` as on `new` |
-| learned | the learned drafter's lead over it is at least 1.2 times as large on `new` as on `copied` |
-| replay | each kind's live replies copy within 10 points of the recorded ones |
-
-They are tried on whole replies, then on the text outside thinking. *Not tried on a model yet.*
+Sessions or turns could not be sorted into levels afterwards: eight mixed sessions on Qwen4 all copied 31% to 40%, the 64 public
+ones 25% to 40%, and turns under 30% hold a third of all copied tokens.
 
 **Sessions for a model.** `infer-bench gather --url URL --out SET --python PYTHON3.10` makes a set with the model that is
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,

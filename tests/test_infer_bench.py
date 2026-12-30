@@ -1401,7 +1401,7 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed(server, tmp_path, mon
     assert s["messages"][2]["reasoning_content"] == "thought 0" and s["messages"][2]["tool_calls"][0]["function"]["name"] == "Bash"
     assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2", "--engine", "hibana", "--out", str(tmp_path / "run")]) == 0
     [cell] = [json.loads(p.read_text()) for p in (tmp_path / "run" / "cells").glob("*/cell.json")]
-    assert cell["requests"] == 2 and cell["set"] == m["sha256"] and "copying" not in cell
+    assert cell["requests"] == 2 and cell["set"] == m["sha256"] and (cell["kind"], cell["copied"]) == ("copied", m["copied"]) and "copying" not in cell
     (out / "sessions.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what its manifest names"):
         gather.load(out)
@@ -1616,13 +1616,11 @@ def test_the_kind_sets_what_the_user_asks_for(tmp_path, monkeypatch):
     assert len(set(areas)) == 3 and "prompts" in gather.prompts("new") and not gather.prompts("mixed")
 
 
-def test_kinds_are_levels_only_when_every_limit_holds(tmp_path, capsys):
-    from evals.infer_bench import kinds
-    apart = {"new": [0.1, 0.2], "mixed": [0.31, 0.4], "copied": [0.6, 0.7]}
-    ngram, learned = {"new": 1.2, "mixed": 1.5, "copied": 2.2}, {"new": 2.7, "mixed": 3.1, "copied": 3.8}
-    still = dict.fromkeys(kinds.ORDER, 0.01)
-    held = lambda *a: [k for k, (ok, _) in kinds.judge(*a).items() if ok]  # noqa: E731
-    assert held(apart, ngram, learned, still) == ["apart", "lookup", "learned", "replay"]
-    assert held({**apart, "mixed": [0.19, 0.4]}, {**ngram, "copied": 1.7}, learned, {**still, "new": -0.11}) == []
-    part = {"new": {"tokens": 90, "accept_length": 3.0}, "copied": {"tokens": 10, "accept_length": 1.0}}
-    assert kinds.pooled({"thinking": part, "rest": {}}, ("thinking", "rest")) == 2.5 and kinds.pooled({}, ("rest",)) is None
+def test_perf_keeps_the_kinds_of_session_apart():
+    from evals.infer_bench import perf
+    cell = lambda kind, tps, speed: {"dispatch": "agents:4/4q", "corpus": f"traces:/{kind}", "context": "replay", "agents": 4, "kind": kind, "copied": 0.2,  # noqa: E731
+                                     "steady_tps": tps, "interactivity": speed, "ttft_p50_s": 1, "turn_p90_s": 1, "cached_share": 1, "reply_ratio": 1,
+                                     "prompt_p50": 1, "requests": 16, "invalid": None}
+    pts = perf.points("r", {k: cell(k, *v) for k, v in {"copied": (200, 50), "new": (100, 25)}.items()})
+    perf.mark(pts)
+    assert [(p["kind"], p["frontier"]) for p in pts] == [("new", True), ("copied", True)]  # a slower kind is not a beaten setting
