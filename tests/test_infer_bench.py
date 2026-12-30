@@ -337,7 +337,7 @@ def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypa
     monkeypatch.setattr(gather, "last_usage", lambda rec: [{"prompt_tokens": size - 10_000, "completion_tokens": 0 if len(room) < 2 else 10_000}])
     args = SimpleNamespace(out=tmp_path, url=server, user_url=None, user_effort="off", user_thinking_tokens=0, seed=0, limit=262_144,
                            hours=1)
-    assert gather.record(project, args, {"kind": "mixed", "target_tokens": 250_000, "model": "m", "user_model": "m"})["end"] == end
+    assert gather.record(project, args, {"kind": "mixed", "target_tokens": 250_000, "try": 0, "model": "m", "user_model": "m"})["end"] == end
     assert room == [32000, min(32000, (262_144 - size + 10_000) // 2)]
 
 
@@ -427,6 +427,10 @@ def test_a_planned_agent_session_keeps_the_turns_that_fit(tmp_path, monkeypatch)
     (rec / "index.jsonl").write_text("".join(json.dumps(r) + "\n" for r in index))
     s = gather.session(rec, {"repo": "o/a", "license": "MIT", "instance_id": "a-1"}, copying.tokenizer(), 16_384)
     assert [r["recorded_prompt_tokens"] for r in s["rows"]] == [6000, 9000, 15_000] and len(s["messages"]) == 5
-    assert lengths.short(rec, 16_384) is None and "4 turns fit" in lengths.short(rec, 131_072)
+    for first, why in ((9000, None), (21_000, "nothing asked for was done")):  # the first message was answered within the length, or not
+        (rec / "session.json").write_text(json.dumps({"messages": [{"prompt_tokens": first}]}))
+        assert lengths.short(rec, 16_384, "mixed") is None and (lengths.short(rec, 16_384, "new") or "").startswith(why or "")
+        assert (lengths.short(rec, 16_384, "new") is None) == (why is None)
+    assert "4 turns fit" in lengths.short(rec, 131_072, "new") and "4 turns fit" in lengths.short(rec, 32_768, "new")
     code, _ = gather.spawn(["sleep", "30"], tmp_path, {"PATH": "/usr/bin:/bin"}, 20, lambda: True)
     assert code is None

@@ -87,13 +87,15 @@ COPIED = {
     "show": (3, "Ask the agent to put into its reply the complete current text of a file or of some functions, word for word, without comments."),
 }
 AREAS = tuple(Path(__file__).with_name("subjects.txt").read_text().split("\n")[:-1])  # a new subject for each message of a `new` session
+# Left out, Claude Code reads the repository first and a 16K session ends before it has written anything.
+STRAIGHT = " Nothing in the repository is needed for it: tell the agent to write straight away from what it knows, without looking around first."
 KINDS = {  # the work of a session: what the user is told about it, how it opens, its moves
     "mixed": ("", "Write your first message: put the issue in your own words and ask the agent to fix it, with a test.", MOVES),
     "new": ("\n\nWhat you want in this session is new writing in the agent's own words: designs, explanations, articles and self-contained "
             "new code. The issue is only where your interest started. Every message asks for one long piece on something the session has not "
             "touched yet. You only say what the piece is about and what it should cover: the agent writes it, so give none of the explanation, "
             "outline or answer yourself. Never ask for a fix, an edit, a summary or a repeat of what exists, and tell the agent not to quote existing code "
-            "or earlier text.",
+            "or earlier text." + STRAIGHT,
             "Write your first message: take a subject the issue reminds you of and ask for a written design of a sizeable feature around it "
             "that the project does not have.", NEW),
     "copied": ("\n\nWhat you want in this session is mechanical maintenance; leave the issue alone. Every message says exactly what to change "
@@ -257,7 +259,7 @@ def record(project: Project, args, about: dict) -> dict:
            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(args.limit),
            "DISABLE_COMPACT": "1", "DISABLE_AUTO_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
            "DISABLE_AUTOUPDATER": "1", "API_TIMEOUT_MS": "3600000"}
-    rng, seen, log, t0, end = random.Random(f"{args.seed}:{project.spec['instance_id']}"), [], [], time.time(), None
+    rng, seen, log, t0, end = random.Random(f"{args.seed}:{project.spec['instance_id']}:{about['try']}"), [], [], time.time(), None
     size, over = 0, lambda: last_prompt(rec) > at_most  # watched while the agent works on a message, too
     try:
         while end is None:

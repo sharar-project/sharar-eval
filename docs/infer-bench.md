@@ -49,6 +49,10 @@ A session's kind is the work its user asks for, in equal parts: **new** (designs
 follow-ups) or **copied** (files rewritten, moved and renamed with their text kept). The share of a reply that an n-gram lookup would
 have guessed from the context is shown beside it and never accepts, drops or relabels a session.
 
+A session that stops under 70% of its length is recorded again, and so is a `new` or `copied` one in which nothing asked for was done
+yet; a `mixed` one may stop within a fix. Each has three tries, and the table that `gather` prints says why tries failed. Thinking
+does not count towards a chat's length, because chats do not send it back, but it is part of the replies that are replayed and timed.
+
 - **Several machines:** the plan depends on N alone. Give each job `--shard I/M` and one shared `--out`, then run once with `--write`. A
   job started again goes on with what is missing. `--first 24` records one session of each length and kind.
 - **The agent runs in a sandbox** (Landlock on Linux 6.12 or later, else bubblewrap): it writes to its own directory only and reaches
