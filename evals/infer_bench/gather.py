@@ -70,35 +70,41 @@ MOVES = {  # what the user does next: (weight, instruction)
     "revise": (2, "Change your mind about something you asked for or agreed to earlier, and say what you want instead."),
 }
 NEW = {
-    "design": (4, "Ask for a written design of a sizeable feature the project does not have, on a subject this session has not touched: "
+    "design": (4, "Ask for a written design of a sizeable feature the project does not have, one the subject area below suggests: "
                   "the problem, a few different approaches, what each costs, a decision. In prose, in a new document."),
-    "explain": (4, "Ask for a long explanation, in the reply, of a concept or technique behind this kind of software, not of this code, "
+    "explain": (4, "Ask for a long explanation, in the reply, of a concept or technique of the subject area below, not of this code, "
                    "for a reader who has never met it, with examples the agent makes up."),
-    "module": (4, "Ask for a new self-contained module in a new file that needs nothing from the repository, on a subject this session "
-                  "has not touched: an algorithm, a data structure, a small parser, a tool."),
-    "guide": (3, "Ask for a chapter of a guide or an article in a new file, on a subject this session has not touched, with a story or "
+    "module": (4, "Ask for a new self-contained module in a new file that needs nothing from the repository, in the subject area "
+                  "below: an algorithm, a data structure, a small parser, a tool."),
+    "guide": (3, "Ask for a chapter of a guide or an article in a new file, in the subject area below, with a story or "
                  "examples of its own."),
 }
 COPIED = {
     "rewrite": (5, "Name one existing file and ask for it to be written out again in full with one small mechanical change all through it: "
                    "type annotations on the signatures, sorted functions, another quote style, a renamed variable."),
-    "move": (4, "Ask for some functions, classes or tests to be moved, unchanged, into another file or a new one, written out there in "
-                "full, and taken out of the old one."),
+    "move": (4, "Name some functions, classes or tests, the file they are in and the file they go to (another or a new one). They are to be "
+                "written out there in full, unchanged, and taken out of the old file, now, not only planned."),
     "restyle": (3, "Name a test file and ask for it to be written out again in another style (parametrized, plain asserts, fixtures) with "
                    "every name and value kept."),
-    "rename": (3, "Ask for a name to be changed everywhere it is used, in the code, its tests and its documentation, edit by edit."),
+    "rename": (3, "Pick a function, class or argument of this code and a new name for it, and state both: it is to be changed everywhere, in "
+                  "the code, its tests and its documentation, edit by edit."),
     "show": (3, "Ask the agent to put into its reply the complete current text of a file or of some functions, word for word, without comments."),
 }
+AREAS = ("scheduling", "text layout", "geometry", "compression", "graph search", "caching", "permissions", "calendars and time zones", "undo and history",
+         "simulation", "colour", "audio", "units of measurement", "search indexes", "state machines", "retries and timeouts", "accounting", "board games",
+         "maps and routes", "spelling", "image formats", "plugins", "backups", "random numbers", "matrices", "puzzles", "queues", "translation",
+         "voting", "file synchronisation", "error correction", "recommendations")  # a new subject for each message of a `new` session
 KINDS = {  # the work of a session: what the user is told about it, how it opens, its moves
     "mixed": ("", "Write your first message: put the issue in your own words and ask the agent to fix it, with a test.", MOVES),
     "new": ("\n\nWhat you want in this session is new writing in the agent's own words: designs, explanations, articles and self-contained "
             "new code. The issue is only where your interest started. Every message asks for one long piece on something the session has not "
-            "touched yet. Never ask for a fix, an edit, a summary or a repeat of what exists, and tell the agent not to quote existing code "
+            "touched yet. You only say what the piece is about and what it should cover: the agent writes it, so give none of the explanation, "
+            "outline or answer yourself. Never ask for a fix, an edit, a summary or a repeat of what exists, and tell the agent not to quote existing code "
             "or earlier text.",
             "Write your first message: take a subject the issue reminds you of and ask for a written design of a sizeable feature around it "
             "that the project does not have.", NEW),
     "copied": ("\n\nWhat you want in this session is mechanical maintenance; leave the issue alone. Every message says exactly what to change "
-               "and in which file, so that nothing has to be designed or decided, and all other text stays word for word as it is. The agent "
+               "and in which file, so that nothing has to be designed or decided; you make every choice yourself and never ask the agent for one. All other text stays word for word as it is. The agent "
                "has to write the result out itself with its file tools, not with sed, a script, cp or git mv: say so. One to three files a "
                "message, a few hundred lines each, and other files than last time.",
                "Write your first message: name the file the issue is about and ask for it to be written out again in full with one small "
@@ -197,6 +203,11 @@ def prepared(project: Project) -> str | None:
         return why if project.spec["repo"] in why else f"{project.spec['repo']}: {why}"
 
 
+def prompts(kind: str) -> dict:
+    """Which wording the user had, so that sessions made with different ones do not end up in one set. `mixed` has had one."""
+    return {} if kind == "mixed" else {"prompts": hashlib.sha256(repr((USER, AREAS, KINDS[kind])).encode()).hexdigest()[:12]}
+
+
 def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random,
                  effort: str = "off", room: int = 0, kind: str = "mixed") -> tuple[str, str]:
     """(move, text): the user's next message after `seen`, its messages so far and what each brought. `effort` "off" turns
@@ -206,6 +217,10 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
     if seen:
         move = rng.choices(list(moves), [w for w, _ in moves.values()])[0]
         order = moves[move][1]
+        if kind == "new":  # left to itself the model asks for the same few subjects in every session
+            areas = list(AREAS)
+            random.Random(project.spec["repo"]).shuffle(areas)
+            order += f" Subject area: {areas[(len(seen) - 1) % len(areas)]}."
     msgs = [{"role": "system", "content": system}]
     ask = "The session starts."
     for said, came in seen:
@@ -433,7 +448,7 @@ def cmd(args) -> int:
     if args.prepare:
         return 0
     (out / "rec").mkdir(parents=True, exist_ok=True)
-    about = {"kind": args.kind, "model": model, "user_model": user_model, "user_effort": args.user_effort,
+    about = {"kind": args.kind, **prompts(args.kind), "model": model, "user_model": user_model, "user_effort": args.user_effort,
              "agent": subprocess.run([str(claude), "--version"], capture_output=True, text=True).stdout.strip(), "tools": TOOLS,
              "seed": args.seed, "target_tokens": args.tokens, "engine_version": args.engine_version}
     with ThreadPoolExecutor(args.parallel) as pool:

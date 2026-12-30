@@ -1608,6 +1608,11 @@ def test_the_kind_sets_what_the_user_asks_for(tmp_path, monkeypatch):
         assert gather.next_message("http://x", "m", project, [], random.Random(0), kind=kind)[0] == "open"
         assert opening in bodies[-1][-1]["content"] and work in bodies[-1][0]["content"] and "it breaks" in bodies[-1][0]["content"]
         assert gather.next_message("http://x", "m", project, [("a", "b")], random.Random(0), kind=kind)[0] in moves
+    areas = []
+    for n in (1, 2, 3):
+        gather.next_message("http://x", "m", project, [("a", "b")] * n, random.Random(0), kind="new")
+        areas.append(bodies[-1][-1]["content"].split("Subject area: ")[1])
+    assert len(set(areas)) == 3 and "prompts" in gather.prompts("new") and not gather.prompts("mixed")
 
 
 def test_kinds_are_levels_only_when_every_limit_holds(tmp_path, capsys):
