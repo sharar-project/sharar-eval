@@ -31,7 +31,10 @@ one is. What a turn adds to the cached text is marked with the round's name, so 
 
 A cell gives a point of the frontier, on AgentX's axes:
 - tok_s: N x the recorded tokens / work_s, the output rate over all agents;
-- interactivity: the decode rate the slowest tenth of the turns stays under (turns of at least RATE_TOKENS).
+- agent_tps_p10: the speed the slowest tenth of the agents get over whole turns, from the request to the last token, thinking
+  included: an agent's recorded tokens over its own work_s. Waiting in a queue counts, but over all of an agent's turns, so
+  that a short reply does not make its first token decide. The decode rate alone (per_request_tps_p10, turns of at least RATE_TOKENS) and the time to
+  the first token are shown and decide nothing.
 `reply_ratio`, the tokens written over the recorded ones, is shown beside them: replies that grow cost a user time that
 the charge leaves out. Holding a first token back moves decoding into the wait, which the charge counts whole; it can
 gain no more than the replies fall short of the recorded ones.
@@ -202,6 +205,14 @@ def work(ts: list[dict]) -> float | None:
     return sum(t["wait"] for t in ts) + sum(t["target"] for t in ts) * sum(t["decode"] for t in ts) / n if n > 0 else None
 
 
+def agent_speeds(good: list[dict]) -> list[float]:
+    """Each agent's tokens a second over its whole turns; with fixed turns, where agents take the sessions in turn, each session's."""
+    by: dict = {}
+    for r in good:
+        by.setdefault(r["task"] if "step" in r else r["agent"], []).append(timing(r))
+    return [sum(t["target"] for t in ts) / s for ts in by.values() if (s := work(ts))]
+
+
 def summarize(recs: list[dict], n: int) -> dict:
     """A cell's point from its log; `scored` marks the turns that count."""
     scored = [r for r in recs if r["scored"]]
@@ -226,7 +237,7 @@ def summarize(recs: list[dict], n: int) -> dict:
     return {"concurrency": n, "agents": n, "requests": len(scored), "unscored": len(recs) - len(scored),
             "window_s": r3(max(r["done"] for r in good) - min(r["sent"] for r in good)) if good else None,
             "work_s": r3(seconds), "steady_tps": round(n * target / seconds, 2) if seconds else None,
-            "interactivity": round(metrics.percentile(rates, 10), 2) if rates else None,
+            "agent_tps_p10": round(metrics.percentile(speeds, 10), 2) if (speeds := agent_speeds(good)) else None,
             "decode_tps": round(sum(t["tokens"] for t in ts) / d, 2) if (d := sum(t["decode"] for t in ts)) else None,
             "per_request_tps_p50": round(statistics.median(rates), 2) if rates else None,
             "per_request_tps_p10": round(metrics.percentile(rates, 10), 2) if rates else None,

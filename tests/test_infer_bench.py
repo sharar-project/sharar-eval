@@ -1278,7 +1278,7 @@ def test_the_frontier_number_follows_the_time_the_same_work_takes(server, replay
     # holding the text back until it is finished raises the decode rate, not the number
     held = other("held", lambda r: r["chunks"][0].__setitem__(0, r["done"] - 0.1))
     r = perf.perf([held], ref)
-    assert r["points"][0]["interactivity"] > 50 and r["speedup"]["ratio"] == pytest.approx(1.0)
+    assert r["points"][0]["decode_p10"] > 50 and r["points"][0]["agent_tok_s"] == perf.perf([ref])["points"][0]["agent_tok_s"] and r["speedup"]["ratio"] == pytest.approx(1.0)
     # an agent left waiting costs its time even when the others gain a little
     def starve(r):
         s = r["sent"] + (100 if r["agent"] == 0 else -5)
@@ -1620,7 +1620,7 @@ def test_the_kind_sets_what_the_user_asks_for(tmp_path, monkeypatch):
 def test_perf_keeps_the_kinds_of_session_apart():
     from evals.infer_bench import perf
     cell = lambda kind, tps, speed: {"dispatch": "agents:4/4q", "corpus": f"traces:/{kind}", "context": "replay", "agents": 4, "kind": kind, "copied": 0.2,  # noqa: E731
-                                     "steady_tps": tps, "interactivity": speed, "ttft_p50_s": 1, "turn_p90_s": 1, "cached_share": 1, "reply_ratio": 1,
+                                     "steady_tps": tps, "agent_tps_p10": speed, "ttft_p50_s": 1, "turn_p90_s": 1, "cached_share": 1, "reply_ratio": 1,
                                      "prompt_p50": 1, "requests": 16, "invalid": None}
     pts = perf.points("r", {k: cell(k, *v) for k, v in {"copied": (200, 50), "new": (100, 25)}.items()})
     perf.mark(pts)

@@ -10,8 +10,8 @@ text. The best and the worst line are named, because a headline is usually the b
 draft rounds (`run --engine-traces`), an agent's tokens are also split into those an n-gram lookup would have copied from the
 conversation and new ones (copying.py), beside what that lookup alone would accept: a gain on copied text only is copying.
 
-Frontier: a point per number of agents (agents.py) and, where the sets have them, per kind of session (gather.KINDS), throughput against the interactivity the slowest tenth of turns
-gets. `*` marks the points no other point beats on both. Several runs of one spec are several settings of one engine:
+Frontier: a point per number of agents (agents.py) and, where the sets have them, per kind of session (gather.KINDS), throughput against the speed the slowest tenth of the agents
+get over whole turns, waiting and thinking included. First-token time and the decode rate alone are shown beside it and decide nothing. `*` marks the points no other point beats on both. Several runs of one spec are several settings of one engine:
 their frontier takes, at each number of agents, the run that is furthest ahead.
 
 One number: at each number of agents, the reference's seconds for the recorded replies over the run's (agents.py), the
@@ -35,7 +35,7 @@ import math
 import random
 from pathlib import Path
 
-from evals.infer_bench import agents, scorecard
+from evals.infer_bench import agents, metrics, scorecard
 
 DRAWS = 1000
 MIN_SESSIONS = 8
@@ -66,8 +66,18 @@ def over(s: dict, cap: float) -> list[str]:
     return [f"held {held:.1f} GiB, over the {cap:g} GiB cap"] if held and held > cap else []
 
 
+def from_log(cell: Path) -> float | None:
+    """The slow agents' speed of a cell run before it was kept there."""
+    if not (cell / "requests.jsonl").exists():
+        return None
+    with open(cell / "requests.jsonl") as f:
+        speeds = agents.agent_speeds([r for r in map(json.loads, f) if r["scored"] and not r["error"] and r["chunks"]])
+    return round(metrics.percentile(speeds, 10), 2) if speeds else None
+
+
 def points(name: str, cells: dict[str, dict], cap: float = MEMORY_CAP_GIB) -> list[dict]:
-    out = [{"run": name, "agents": s["agents"], "kind": s.get("kind"), "copied": s.get("copied"), "tok_s": s["steady_tps"], "interactivity": s["interactivity"],
+    out = [{"run": name, "agents": s["agents"], "kind": s.get("kind"), "copied": s.get("copied"), "tok_s": s["steady_tps"],
+            "agent_tok_s": s["agent_tps_p10"] if "agent_tps_p10" in s else from_log(Path(name) / "cells" / key), "decode_p10": s.get("per_request_tps_p10"),
             "ttft_p50_s": s["ttft_p50_s"], "turn_p90_s": s["turn_p90_s"], "cached_share": s["cached_share"],
             "accept_length": (s.get("spec") or {}).get("accept_length"), "reply_ratio": s["reply_ratio"],
             "prompt_p50": s["prompt_p50"], "turns": s["requests"], "memory_gib": s.get("engine_memory_gib"),
@@ -78,11 +88,11 @@ def points(name: str, cells: dict[str, dict], cap: float = MEMORY_CAP_GIB) -> li
 
 def mark(pts: list[dict]) -> None:
     """`frontier` on each point: no other valid point of its kind of session is at least as good on both axes and better on one."""
-    ok = [p for p in pts if not p["invalid"] and p["tok_s"] and p["interactivity"]]
+    ok = [p for p in pts if not p["invalid"] and p["tok_s"] and p["agent_tok_s"]]
     for p in pts:
-        a = (p["tok_s"], p["interactivity"])
+        a = (p["tok_s"], p["agent_tok_s"])
         p["frontier"] = p in ok and not any(
-            (b := (q["tok_s"], q["interactivity"])) != a and b[0] >= a[0] and b[1] >= a[1] for q in ok if q["kind"] == p["kind"])
+            (b := (q["tok_s"], q["agent_tok_s"])) != a and b[0] >= a[0] and b[1] >= a[1] for q in ok if q["kind"] == p["kind"])
 
 
 def turns(run: Path, cell: str) -> dict[tuple, dict]:
@@ -163,10 +173,10 @@ def render(r: dict) -> str:
             lines.append(f"{row['text']:<24} {fmt(row['tok_s']):>8} {fmt(row['ttft_s'], 2):>14} {fmt(row['accept_length'], 2):>9} {fmt(row.get('ngram'), 2):>7} {row['tokens'] or 0:>12}  {note}".rstrip())
         if t["best"]:
             lines.append(f"best to worst: {t['best']['tok_s'] / t['worst']['tok_s']:.1f}x")
-        lines += ["", f"  {'kind':<7} {'agents':>6} {'tok/s':>8} {'interactivity':>14} {'first token s':>14} {'turn p90 s':>11} {'accepted':>9} {'cached':>7} {'reply':>6} {'GiB':>6} {'copied':>7}"]
+        lines += ["", f"  {'kind':<7} {'agents':>6} {'tok/s':>8} {'slow agents':>11} {'decoding':>8} {'first token s':>14} {'turn p90 s':>11} {'accepted':>9} {'cached':>7} {'reply':>6} {'GiB':>6} {'copied':>7}"]
         for p in (p for p in r["points"] if p["run"] == x["run"]):
             cached = "-" if p["cached_share"] is None else f"{100 * p['cached_share']:.0f}%"
-            lines.append(f"{'*' if p['frontier'] else ' '} {p['kind'] or '-':<7} {p['agents']:>6} {fmt(p['tok_s']):>8} {fmt(p['interactivity']):>14} "
+            lines.append(f"{'*' if p['frontier'] else ' '} {p['kind'] or '-':<7} {p['agents']:>6} {fmt(p['tok_s']):>8} {fmt(p['agent_tok_s']):>11} {fmt(p['decode_p10']):>8} "
                          f"{fmt(p['ttft_p50_s'], 2):>14} {fmt(p['turn_p90_s'], 1):>11} {fmt(p['accept_length'], 2):>9} {cached:>7} {fmt(p['reply_ratio'], 2):>6} {fmt(p['memory_gib']):>6} {'-' if p['copied'] is None else format(p['copied'], '.0%'):>7}"
                          + (f"  INVALID: {'; '.join(p['invalid'])}" if p["invalid"] else ""))
         lines.append("")

@@ -164,7 +164,7 @@ line are named beside each other, since a headline is usually the best one.
 
 **The frontier.** Coding-agent sessions replayed by 1, 4 and 16 agents (full: also 64) in a closed loop, after AgentX:
 agents join 25-75% into a session and are warmed up first. Each number of agents gives a point: output tokens a second
-over all agents, against the decode rate the slowest tenth of turns stays under. Unlike AgentX the text is real and the
+over all agents, against the speed the slowest tenth of the agents get over whole turns: tokens, thinking included, over the time from the request to the last token. A queue shows there. The time to the first token and the decode rate alone are shown beside it and decide nothing. Unlike AgentX the text is real and the
 engine drafts for itself, so accepted length is measured.
 
 The sessions are 64 Claude Code sessions of NVIDIA's Open-SWE-Traces (CC-BY-4.0), 64 repositories, written by
