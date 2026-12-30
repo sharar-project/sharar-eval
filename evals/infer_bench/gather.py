@@ -314,8 +314,7 @@ def record(project: Project, args, about: dict) -> dict:
             elif time.time() - t0 > args.hours * 3600:
                 end = f"took over {args.hours} h"
     finally:
-        proxy.shutdown()
-        proxy.server_close()
+        proxy.stop()
     out = {"end": end, "seconds": round(time.time() - t0), "about": about, "messages": log}
     done.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
     return out

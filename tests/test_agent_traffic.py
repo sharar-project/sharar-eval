@@ -1,6 +1,7 @@
 import gzip
 import json
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -74,6 +75,37 @@ def test_proxy_records_and_check_counts_faults(tmp_path):
     c = agent_traffic.check(tmp_path)["counts"]
     assert c == {"requests": 6, "tool_calls": 3, "leak": 1, "bad_json": 1, "unknown": 0, "missing": 1, "stop": 0,
                  "http": 1, "unfinished": 1}
+
+
+def test_a_reply_that_ends_after_the_stop_is_dropped(tmp_path):
+    asked, go = threading.Event(), threading.Event()
+
+    class Slow(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            asked.set()
+            go.wait(20)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    up = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    proxy = agent_traffic.Recorder("127.0.0.1", 0, f"http://127.0.0.1:{up.server_address[1]}", tmp_path / "rec")
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    client = threading.Thread(target=post, args=(proxy.server_address[1], {}))
+    client.start()
+    assert asked.wait(20)
+    proxy.stop()
+    (tmp_path / "rec").rename(tmp_path / "failed")  # as infer-bench does before it tries again under the same name
+    (tmp_path / "rec").mkdir()
+    go.set()
+    client.join(20)
+    time.sleep(0.3)  # the proxy records after the client has its reply
+    assert not list((tmp_path / "rec").iterdir())
 
 
 def test_chat_and_agent_reported_errors(tmp_path):
