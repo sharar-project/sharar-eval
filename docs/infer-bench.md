@@ -270,7 +270,8 @@ log:
   not compete with the engine for the CPU while it is being timed.
 - **Cache behaviour** from the usage counts and time to first token per turn.
 
-Every prompt opens with a tag, so no two requests of a run share a cached prefix. On an engine whose cache can be flushed
+Every prompt opens with a tag, so no two requests of a run share a cached prefix. vLLM can only be flushed
+(`/reset_prefix_cache`) when it is started with `VLLM_SERVER_DEV_MODE=1`. On an engine whose cache can be flushed
 the tag comes from the spec's hash: a baseline and a candidate send identical prompts, and an answer that flips is the
 engine's doing. Without a flush the tag comes from the clock; `gate` then hands the baseline's tag to a candidate on
 another server, and `compare` and `gate` say when two runs' prompts differ.
