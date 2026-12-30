@@ -1709,3 +1709,46 @@ def test_a_planned_agent_session_keeps_the_turns_that_fit(tmp_path, monkeypatch)
     assert lengths.short(rec, 16_384) is None and "4 turns fit" in lengths.short(rec, 131_072)
     code, _ = gather.spawn(["sleep", "30"], tmp_path, {"PATH": "/usr/bin:/bin"}, 20, lambda: True)
     assert code is None
+
+
+def test_pauses_are_the_tools_own_or_a_persons_and_the_same_in_every_run():
+    import statistics
+
+    from evals.infer_bench import agents
+    assert agents.parse("agents:16/8p") == (16, 8) and agents.paused("agents:16/8p") and not agents.paused("agents:16/8")
+    assert agents.pause({"turn_id": "a", "then": "tool", "tool_seconds": 2.5}, 0) == 2.5
+    assert agents.pause({"turn_id": "a", "then": "tool", "tool_seconds": 1000}, 0) == agents.PAUSE_CAP
+    person = [agents.pause({"turn_id": str(i), "then": "user"}, 0) for i in range(2000)]
+    assert statistics.median(person) == pytest.approx(84, rel=0.12) and max(person) == agents.PAUSE_CAP
+    assert person[:5] == [agents.pause({"turn_id": str(i), "then": "user"}, 0) for i in range(5)]
+
+
+def test_a_kind_and_lengths_of_a_set_are_replayed_with_pauses(server, tmp_path, monkeypatch):
+    from evals.infer_bench import agents, gather, perf
+    out = tmp_path / "set"
+    out.mkdir()
+    made = [{"task_id": f"{kind}-{k}", "repo": "o/a", "license": "MIT", "kind": kind, "setting": "chat", "target_tokens": k * 1024, "tools": [],
+             "messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": f"{kind} {k} {i}"} for i in range(11)],
+             "rows": [{"turn_id": f"{kind}-{k}:{i}", "upto": 2 * i + 1, "recorded_prompt_tokens": 100 * (i + 1), "target_output_tokens": 20, "copied": 0.1,
+                       "thinking": 0, "copied_reply": 0.1, "then": "user"} for i in range(6)]} for kind in ("new", "copied") for k in (4, 32)]
+    (out / "sessions.jsonl").write_text("".join(json.dumps(s) + "\n" for s in made))
+    (out / "manifest.json").write_text(json.dumps({"sha256": gather.digest(out / "sessions.jsonl"), "copied": 0.5, "sessions": [{"kind": "new"}]}))
+    assert [t["task_id"] for t in gather.picked(f"traces:{out}@copied@16k-64k")] == ["copied-32"] and len(gather.picked(f"traces:{out}@1k-8k")) == 2
+    with pytest.raises(SystemExit, match="neither a kind"):
+        gather.picked(f"traces:{out}@old")
+    monkeypatch.setattr(agents, "PERSON", (0.05, 0.1))
+    for name in ("a", "b"):
+        assert run.main(["run", "--url", server, "--corpus", f"traces:{out},traces:{out}@new@1k-8k", "--dispatch", "agents:4/3p", "--engine", "hibana",
+                         "--out", str(tmp_path / name)]) == 0
+    cells = {c["lengths"]: c for p in (tmp_path / "a" / "cells").glob("*/cell.json") for c in [json.loads(p.read_text())]}
+    assert (cells["1k-8k"]["kind"], cells["1k-8k"]["copied"], cells[None]["kind"], cells[None]["copied"]) == ("new", 0.1, "all", 0.5)
+    r = perf.perf([tmp_path / "a"], tmp_path / "b")
+    assert {x["part"] for x in r["mixes"]} == {"new", "copied", "1k-8k", "16k-32k"} and "no two parts are clearly" in perf.render(r)
+    t = {"wait": 0.1, "tokens": 20, "target": 20, "length": 4096}
+    sides = [({**t, "decode": 1.0, "kind": k, "task": f"{k}{i % 9}"}, {**t, "decode": d, "kind": k}) for k, d in (("new", 2.0), ("copied", 0.5)) for i in range(18)]
+    assert [x["part"] for x in perf.mixes(sides) if x["ci95"][0] > 1] == ["copied"] and [x["part"] for x in perf.mixes(sides) if x["ci95"][1] < 1][0] == "new"
+    log = [json.loads(x) for p in (tmp_path / "a" / "cells").glob("*4x3p/requests.jsonl") for x in p.read_text().splitlines()]
+    assert all(0.03 < x["pause"] < 0.09 for x in log)
+    c = cells[None]
+    good = [x for x in log if x["scored"] and x["task"] in {t["task_id"] for t in made}]
+    assert good and c["steady_tps"] < 4 * 20 * 12 / c["work_s"]  # the pauses are in the throughput

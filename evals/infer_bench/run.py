@@ -515,7 +515,7 @@ def list_(args) -> int:
     print(f"  {'ruler-basic':<10} RULER v2's two basic needle tasks, also at {', '.join(corpora.BASIC_CONTEXTS)}")
     print(f"  {'agent':<10} agentperf-local's recorded agent tasks, for sessions:S/N or sessions:Fx/N")
     print(f"  {'claude-code':<10} 64 long Claude Code sessions (Open-SWE-Traces), for agents:N/T")
-    print(f"  {'traces:SET':<10} sessions `infer-bench gather` made with a model, for agents:N/T")
+    print(f"  {'traces:SET':<10} sessions `infer-bench gather` made with a model, for agents:N/T; SET@new@1k-8k takes a kind and lengths of it")
     print(f"  {'recorded:DIR':<10} a replay `infer-bench record convert` wrote, for sessions:S/N or sessions:Fx/N")
     print(f"  {'code-long':<10} CPython source at {', '.join(corpora.CONTEXTS)}, a walkthrough of up to "
           f"{corpora.WALKTHROUGH_TOKENS} tokens")
@@ -541,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
                    "longproc: out0.5k,out2k,out8k (all three when none is given)")
     r.add_argument("--dispatch", type=csv, help="comma-separated closed:N (N in flight), poisson:RATE[/MAX] (requests a "
                    "second, at most MAX in flight), sessions:S/N (S open conversations), sessions:Fx/N (F x the cache) or "
-                   "agents:N/T (N agents at work, T scored turns each), agents:N/Kq (K fixed turns of every session)")
+                   "agents:N/T (N agents at work, T scored turns each; N/Tp: with their pauses), agents:N/Kq (K fixed turns of every session)")
     r.add_argument("--sampling", help="greedy, model-card (the checkpoint's generation config) or T,top_p,top_k "
                    "(sampled requests carry a seed per item)")
     r.add_argument("--generation-config", help="model-card's source: a generation_config.json, a checkpoint directory "

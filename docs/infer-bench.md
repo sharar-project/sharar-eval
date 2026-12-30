@@ -202,6 +202,17 @@ traces:SET_NEW,traces:SET_MIXED,traces:SET_COPIED`.
 Sessions or turns could not be sorted into levels afterwards: eight mixed sessions on Qwen4 all copied 31% to 40%, the 64 public
 ones 25% to 40%, and turns under 30% hold a third of all copied tokens.
 
+**With pauses.** `agents:N/Tp` keeps the silence between turns, for sets that hold it: a tool's own seconds as recorded, and a
+person's reading and typing. The model that plays the user answers at once, so a person's pause is drawn from what TraceLab
+measured over 52 users of Claude Code and Codex (arXiv 2606.30560: median 1.4 minutes, a tenth over 20.6), the same for a turn in every run
+and 5 minutes at most. Many agents are then open at once and few are waiting for a reply, so their contexts compete for the cache.
+Throughput counts the pauses; the agents' speed and the number against the reference leave them out, as no engine can shorten them.
+
+**A part of a set.** `traces:SET@new@1k-8k` replays one kind and the sessions of some lengths (`gather --each`). With `new`, `mixed` and
+`copied` at `1k-8k`, `16k-32k` and `64k-128k` that is nine frontiers, which say where a gain comes from. Against a reference, `perf` also gives the
+speedup on each kind and each band of lengths within a mixed load, with its interval: only when one part is clearly ahead and another clearly
+behind does the order of the two engines depend on the mix.
+
 **Sessions for a model.** `infer-bench gather --url URL --out SET --python PYTHON3.10` makes a set with the model that is
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,
 or `--user-url`'s, plays the user. It sees the agent's closing messages and the changed files, and writes each next message
@@ -260,7 +271,7 @@ process, when it runs in several). The most seen so far is 107 GiB (Flash-Next `
 
 What it cannot see yet: `--reference` is given by hand, not pinned as `anchor` pins the scored run's; the public
 sessions end below 256K, hold one request from a person and are Flash-Next's, which another model would not have written
-(`gather` is for that; no gathered set is pinned yet); tool times are not replayed; and the interval covers which turns were drawn, not the
+(`gather` is for that; no gathered set is pinned yet); the sizes do not replay pauses yet (`agents:N/Tp` does); and the interval covers which turns were drawn, not the
 difference between two launches.
 
 ## Principles

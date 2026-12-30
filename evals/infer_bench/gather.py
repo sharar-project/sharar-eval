@@ -434,6 +434,28 @@ def write_set(out: Path, found: list[tuple[dict, dict]], planned: list[dict] | N
     return manifest
 
 
+def named(corpus: str) -> tuple[Path, str | None, tuple[int, int] | None]:
+    """`traces:SET[@KIND][@LOWk-HIGHk]`: the set, and the kind and lengths (of final prompts, as planned) to take from it."""
+    path, *picks = corpus.split(":", 1)[1].split("@")
+    kind = band = None
+    for pick in picks:
+        if pick in KINDS:
+            kind = pick
+        elif m := re.fullmatch(r"(\d+)k-(\d+)k", pick):
+            band = int(m[1]) * 1024, int(m[2]) * 1024
+        else:
+            raise SystemExit(f"infer-bench: {corpus}: @{pick} is neither a kind ({', '.join(KINDS)}) nor lengths such as @1k-8k")
+    return Path(path).expanduser(), kind, band
+
+
+def picked(corpus: str) -> list[dict]:
+    path, kind, band = named(corpus)
+    tasks = load(path)
+    if (kind or band) and any("target_tokens" not in t for t in tasks):
+        raise SystemExit(f"infer-bench: the sessions of {path} have no kind and length of their own (gather --each makes such a set)")
+    return [t for t in tasks if (not kind or t["kind"] == kind) and (not band or band[0] <= t["target_tokens"] <= band[1])]
+
+
 def load(path: Path) -> list[dict]:
     """A set's sessions, as gathered: the file has to be the one its manifest names."""
     manifest = path / "manifest.json"

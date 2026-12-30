@@ -59,7 +59,8 @@ def replay_dir(corpus: str) -> Path:
 
 def set_digest(corpus: str) -> str:
     """What `traces:SET` held, for the cell: the spec only names the directory."""
-    return json.loads((Path(corpus.split(":", 1)[1]).expanduser() / "manifest.json").read_text())["sha256"]
+    from evals.infer_bench import gather
+    return json.loads((gather.named(corpus)[0] / "manifest.json").read_text())["sha256"]
 
 
 def parse(dispatch: str) -> tuple[int | float, int]:

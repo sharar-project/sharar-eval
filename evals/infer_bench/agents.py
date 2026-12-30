@@ -22,6 +22,13 @@ The work is still fixed, so neither the length of the replies nor a faster engin
 - a cell is charged for the recorded replies: `work_s` = the seconds waited for first tokens + the recorded tokens x the
   seconds a token took after the first one, pooled over the scored turns.
 
+`agents:N/Tp` is N/T with the pauses kept, for sets that recorded them (traces:SET): after a turn the agent is silent for the seconds its
+tool took, or for a person's: reading, thinking, typing. The model that played the user answered at once, so a person's
+pause is drawn from what TraceLab measured (arXiv 2606.30560: Claude Code and Codex, 52 people; median 1.4 minutes, a tenth
+over 20.6), the same for a turn in every run, and none lasts over PAUSE_CAP. An agent joins somewhere within the pause before its first turn. More agents
+than an engine can serve at once are then normal, and what they leave in the cache competes for room. tok_s divides by the pauses too:
+it is what N such agents draw. work_s and the agents' speed leave them out: no engine can shorten them.
+
 `agents:N/Kq` compares loads, and sessions, on fixed turns (K 4, 2 or 1). Every session has four, one drawn from each
 quarter of its final context; K below 4 takes K of them, in turn over the sessions. N agents take N sessions at a time (never more agents than
 sessions: two on one would share its cache). For each of their turns, the conversation up to the reply before it is
@@ -43,6 +50,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import statistics
 import threading
@@ -60,23 +68,37 @@ MAX_TOKENS = 8192  # a reply's cap; a recorded length counts up to it (the longe
 WARMUP_TURNS = 1
 PRIMERS = 8  # primed at once: enough to fill the cache soon, few enough for an engine that queues little
 RATE_TOKENS = 32  # below it a turn's own rate says little: a few chunks
+PERSON = (84.0, 2.098)  # seconds a person takes: the median, and the spread of the logarithm that puts a tenth over 20.6 minutes
+PAUSE_CAP = 300.0  # of any pause: a longer one keeps a run waiting and leaves the cache as this one does
 MIN_CHARS = 1.5  # characters a token, over a cell: replies of these sessions hold 3 to 4
 CLAUDE_CODE = {"sessions": 64, "turns": 30, "tokens": (60_000, 250_000)}
 
 
 def parse(dispatch: str) -> tuple[int, int]:
-    """N and T of `agents:N/T`, or N and K of `agents:N/Kq`."""
+    """N and T of `agents:N/T[p]`, or N and K of `agents:N/Kq`."""
     try:
-        n, t = (int(x) for x in dispatch.removeprefix("agents:").removesuffix("q").split("/"))
+        n, t = (int(x) for x in dispatch.removeprefix("agents:").removesuffix("q").removesuffix("p").split("/"))
         assert dispatch.startswith("agents:") and n >= 1 and t >= 1 and (t in (1, 2, 4) or not fixed(dispatch))
         return n, t
     except (ValueError, AssertionError):
-        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T (N agents, T scored turns each) or agents:N/Kq "
+        raise SystemExit(f"infer-bench: dispatch {dispatch!r} is not agents:N/T[p] (N agents, T scored turns each; p: with their pauses) or agents:N/Kq "
                          "(K = 1, 2 or 4 fixed turns of every session)") from None
 
 
 def fixed(dispatch: str) -> bool:
     return dispatch.endswith("q")
+
+
+def paused(dispatch: str) -> bool:
+    return dispatch.endswith("p")
+
+
+def pause(row: dict, seed: int) -> float:
+    """Seconds of silence after a turn. A session's last one is followed by a person's: the next piece of work."""
+    if row.get("then") == "tool":
+        return min(row["tool_seconds"], PAUSE_CAP)
+    median, spread = PERSON
+    return min(median * math.exp(random.Random(f"{seed}:{row['turn_id']}:pause").gauss(0, spread)), PAUSE_CAP)
 
 
 def claude_code() -> list[dict]:
@@ -128,7 +150,7 @@ def load(corpus: str) -> list[dict]:
         return claude_code()
     if corpus.startswith("traces:"):
         from evals.infer_bench import gather
-        return gather.load(Path(corpus.split(":", 1)[1]).expanduser())
+        return gather.picked(corpus)
     return agent_replay.load_tasks(sessions.replay_dir(corpus))
 
 
@@ -236,7 +258,7 @@ def summarize(recs: list[dict], n: int) -> dict:
     r3 = lambda v: None if v is None else round(v, 3)  # noqa: E731
     return {"concurrency": n, "agents": n, "requests": len(scored), "unscored": len(recs) - len(scored),
             "window_s": r3(max(r["done"] for r in good) - min(r["sent"] for r in good)) if good else None,
-            "work_s": r3(seconds), "steady_tps": round(n * target / seconds, 2) if seconds else None,
+            "work_s": r3(seconds), "steady_tps": round(n * target / (seconds + sum(r.get("pause", 0) for r in good)), 2) if seconds else None,
             "agent_tps_p10": round(metrics.percentile(speeds, 10), 2) if (speeds := agent_speeds(good)) else None,
             "decode_tps": round(sum(t["tokens"] for t in ts) / d, 2) if (d := sum(t["decode"] for t in ts)) else None,
             "per_request_tps_p50": round(statistics.median(rates), 2) if rates else None,
@@ -256,6 +278,8 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
                           spec.split, hidden.key(), f"{corpus} sessions")
     if not tasks:
         raise SystemExit(f"infer-bench: corpus {corpus!r} has no {spec.split} conversations")
+    if paused(dispatch) and not all("then" in r for x in tasks for r in x["rows"][:-1]):
+        raise SystemExit(f"infer-bench: {corpus} sessions hold no pauses; agents:N/Tp takes sets of infer-bench gather that do")
     fields = speculation.request_fields(engine)
     if fixed(dispatch):
         before, t0 = speculation.snapshot(url, engine), time.monotonic()
@@ -264,16 +288,20 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
     plans = [turns_of(tasks, i, spec.seed) for i in range(n)]
     make = lambda i, visit, task, row: {**body(spec, model, task, row, agent_replay.namespace(random.Random(f"{tag}:{i}:{visit}")),  # noqa: E731
                                          thinking), **fields}
+    joined: dict[int, dict] = {}
     with ThreadPoolExecutor(min(n, PRIMERS)) as pool:
         def prime(i: int) -> dict:
             visit, task, row = next(plans[i])
+            joined[i] = row
             return client.stream(url, {**make(i, visit, task, row), "max_tokens": 1}, time.monotonic(), key)
         if errors := [r["error"] for r in pool.map(prime, range(n)) if r["error"]]:
             raise SystemExit(f"infer-bench: {len(errors)} of {n} agents could not start: {errors[0]}")
     before = speculation.snapshot(url, engine)
-    t0, lock, log, left = time.monotonic(), threading.Lock(), [], [n * t]
+    t0, lock, log, left, over = time.monotonic(), threading.Lock(), [], [n * t], threading.Event()
 
     def agent(i: int) -> None:
+        if paused(dispatch):
+            over.wait(pause(joined[i], spec.seed) * random.Random(f"{spec.seed}:{i}:joins").random())
         for k, (visit, task, row) in enumerate(plans[i]):
             with lock:
                 if left[0] <= 0:
@@ -281,13 +309,16 @@ def run_cell(url: str, key: str | None, model: str, spec, corpus: str, dispatch:
             b = make(i, visit, task, row)
             r = client.stream(url, b, t0, key)
             r.update(item=row["turn_id"], agent=i, turn=k - WARMUP_TURNS, task=task["task_id"],
-                     scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=min(row["target_output_tokens"], MAX_TOKENS))
+                     scored=WARMUP_TURNS <= k < WARMUP_TURNS + t, target=min(row["target_output_tokens"], MAX_TOKENS),
+                     **{k: task[k] for k in ("kind", "target_tokens") if k in task}, **({"pause": round(pause(row, spec.seed), 2)} if paused(dispatch) else {}))
             with lock:
                 log.append(r)
                 left[0] -= r["scored"]
                 if r["error"] and sum(bool(x["error"]) for x in log) > max(4, n):
                     left[0] = 0  # a broken engine answers at once: do not hammer it to the end of the sessions
-            time.sleep((row.get("simulated_tool_delay_ms_after") or 0) / 1000)
+                if left[0] <= 0:
+                    over.set()
+            over.wait(r["pause"] if paused(dispatch) else (row.get("simulated_tool_delay_ms_after") or 0) / 1000)
 
     threads = [threading.Thread(target=agent, args=(i,), daemon=True) for i in range(n)]
     for th in threads:
@@ -375,6 +406,10 @@ def finish(cell: Path, corpus: str, engine: str, url: str, before: dict | None, 
     if s["requests"] < expected:
         s["invalid"] = [f"{s['requests']} of {expected} scored turns ran", *(s["invalid"] or [])]
     if corpus.startswith("traces:"):
-        m = json.loads((Path(corpus.split(":", 1)[1]).expanduser() / "manifest.json").read_text())
-        s.update(set=sessions.set_digest(corpus), kind=m.get("kind", "mixed"), copied=m.get("copied"))
+        from evals.infer_bench import gather
+        path, kind, band = gather.named(corpus)
+        m = json.loads((path / "manifest.json").read_text())
+        share = gather.shares([r for x in gather.picked(corpus) for r in x["rows"]])["copied"] if kind or band else m.get("copied")
+        s.update(set=sessions.set_digest(corpus), kind=kind or m.get("kind", "all" if any("kind" in x for x in m.get("sessions", ())) else "mixed"),
+                 lengths=f"{band[0] // 1024}k-{band[1] // 1024}k" if band else None, copied=share)
     return s
