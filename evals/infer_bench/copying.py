@@ -83,11 +83,14 @@ def replies(task: dict, tok, texts):
 
 
 def label(task: dict, tok, texts) -> None:
-    """Of each row's recorded reply: the copied share, the share that is thinking, and the copied share outside it."""
+    """Of each row's recorded reply: the copied share, the share that is thinking, and the copied share outside it: of all text before it, and
+    without the thinking of its own turn. Models draft an answer in their thinking and write it out again, which makes new text a copy too."""
     share = lambda hits: round(sum(hits) / max(1, len(hits)), 4)  # noqa: E731
     for row, hits in replies(task, tok, texts):
         n = thinking(texts(row), tok)
         row.update(copied=share(hits), thinking=round(n / max(1, len(hits)), 4), copied_reply=share(hits[n:]))
+    for row, hits in replies(task, tok, lambda row: None if (text := texts(row)) is None else text.partition(THINK_END)[2]):
+        row["copied_earlier"] = share(hits)
 
 
 def thinking(text: str, tok) -> int:

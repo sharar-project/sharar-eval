@@ -246,6 +246,9 @@ length in it; parts are independent, share one `--out`, and one that was stopped
 and a table of what each length and kind has. A session that stops under 70% of its length or fails is recorded again, and so is a `new` or `copied` one in which nothing
 asked for was done yet; a `mixed` one may stop within a fix. Each has three tries, the failed ones stay in `SET/failed`, and the
 table says why they failed. Thinking does not count towards a chat's length, but it is part of the replies that are replayed and timed. The copied share is shown and decides nothing.
+`reply` is that share outside the thinking, and `from before` leaves out what the thinking of the same turn holds: a model that drafts
+its answer there and then writes it out copies itself, even in new work. Drafters gain from that, so the runs keep it, and a gain on
+`new` can come from it.
 
 **One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
 first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each

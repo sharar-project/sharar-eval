@@ -1369,7 +1369,7 @@ def test_copied_tokens_are_those_a_lookup_names():
 def test_a_recorded_session_becomes_a_set_that_is_replayed(server, tmp_path, monkeypatch):
     import gzip
 
-    from evals.infer_bench import gather
+    from evals.infer_bench import copying, gather
     monkeypatch.setattr(gather, "PROJECTS", tmp_path / "projects.json")
     (tmp_path / "projects.json").write_text('{"source": "test", "projects": []}')
     out, home = tmp_path / "set", str(gather.Path.home())
@@ -1403,6 +1403,11 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed(server, tmp_path, mon
     assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2", "--engine", "hibana", "--out", str(tmp_path / "run")]) == 0
     [cell] = [json.loads(p.read_text()) for p in (tmp_path / "run" / "cells").glob("*/cell.json")]
     assert cell["requests"] == 2 and cell["set"] == m["sha256"] and (cell["kind"], cell["copied"]) == ("copied", m["copied"]) and "copying" not in cell
+    draft = " ".join(f"word{i} says {i * i % 97}" for i in range(80))  # an answer drafted in the thinking copies nothing from before
+    row = {"upto": 1}
+    copying.label({"tools": [], "messages": [{"role": "user", "content": "Write."}], "rows": [row]}, copying.tokenizer(),
+                  lambda _: copying.reply_text({"reasoning_content": draft, "content": draft}))
+    assert row["copied_reply"] > 0.9 and row["copied_earlier"] < row["copied_reply"] - 0.3
     (out / "sessions.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what its manifest names"):
         gather.load(out)
@@ -1444,7 +1449,7 @@ def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkey
     from evals.infer_bench import gather
     wrote = {}
     monkeypatch.setattr(gather, "write_set", lambda out, found, **about: wrote.update(repos=[s["repo"] for s, _ in found], **about)
-                        or {"turns": 0, "output_tokens": 0, "kind": about["kind"], "copied": 0, "thinking": 0, "copied_reply": 0, "sessions": []})
+                        or {"turns": 0, "output_tokens": 0, "kind": about["kind"], "copied": 0, "thinking": 0, "copied_reply": 0, "copied_earlier": 0, "sessions": []})
     known = [{"repo": f"o/{n}"} for n in "abcd"]
 
     def ended(name, end, model="m"):
@@ -1734,7 +1739,7 @@ def test_a_kind_and_lengths_of_a_set_are_replayed_with_pauses(server, tmp_path, 
     made = [{"task_id": f"{kind}-{k}", "repo": "o/a", "license": "MIT", "kind": kind, "setting": "chat", "target_tokens": k * 1024, "tools": [],
              "messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": f"{kind} {k} {i}"} for i in range(11)],
              "rows": [{"turn_id": f"{kind}-{k}:{i}", "upto": 2 * i + 1, "recorded_prompt_tokens": 100 * (i + 1), "target_output_tokens": 20, "copied": 0.1,
-                       "thinking": 0, "copied_reply": 0.1, "then": "user"} for i in range(6)]} for kind in ("new", "copied") for k in (4, 32)]
+                       "thinking": 0, "copied_reply": 0.1, "copied_earlier": 0.1, "then": "user"} for i in range(6)]} for kind in ("new", "copied") for k in (4, 32)]
     (out / "sessions.jsonl").write_text("".join(json.dumps(s) + "\n" for s in made))
     (out / "manifest.json").write_text(json.dumps({"sha256": gather.digest(out / "sessions.jsonl"), "copied": 0.5, "sessions": [{"kind": "new"}]}))
     assert [t["task_id"] for t in gather.picked(f"traces:{out}@copied@16k-64k")] == ["copied-32"] and len(gather.picked(f"traces:{out}@1k-8k")) == 2

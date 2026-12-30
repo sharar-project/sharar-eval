@@ -333,14 +333,14 @@ def finish(out: Path, slots: list[dict]) -> int:
         raise SystemExit("infer-bench: the sessions were not all recorded the same way (their session.json differ in `about`)")
     m = gather.write_set(out, [(s["project"], r) for s, r in found], [{k: s[k] for k in own} for s, _ in found], **abouts[0])
     print(f"{len(found)} of {len(slots)} sessions, {m['turns']} turns, {m['output_tokens']} output tokens\n")
-    print(f"{'length':>6} {'setting':<7} {'kind':<7} {'sessions':>8} {'last prompt':>17} {'turns':>7} {'messages':>8} {'copied':>7} {'thinking':>8}")
+    print(f"{'length':>6} {'setting':<7} {'kind':<7} {'sessions':>8} {'last prompt':>17} {'turns':>7} {'messages':>8} {'copied':>7} {'thinking':>8} {'reply':>6} {'from before':>11}")
     for key in sorted({tuple(s[k] for k in ("target_tokens", "setting", "kind")) for s in slots}, key=lambda k: (k[0], k[1], KINDS.index(k[2]))):
         x = [s for s in m["sessions"] if (s["target_tokens"], s["setting"], s["kind"]) == key]
         n = sum((s["target_tokens"], s["setting"], s["kind"]) == key for s in slots)
         mean = lambda k: sum(s[k] for s in x) / len(x)  # noqa: B023, E731  used at once
         print(f"{key[0] // 1024:>5}K {key[1]:<7} {key[2]:<7} {f'{len(x)}/{n}':>8} " + (
             f"{min(s['end_tokens'] for s in x):>8}-{max(s['end_tokens'] for s in x):<8} {mean('turns'):>7.1f} {mean('user_messages'):>8.1f} {mean('copied'):>7.0%} "
-            f"{mean('thinking'):>8.0%}" if x else ""))
+            f"{mean('thinking'):>8.0%} {mean('copied_reply'):>6.0%} {mean('copied_earlier'):>11.0%}" if x else ""))
     ends = Counter("not a session of its length" if end == gather.COMPLETE else end.split(":")[0] for f in (out / "failed").glob("*/session.json")
                    for end in [json.loads(f.read_text())["end"]])
     if ends:
