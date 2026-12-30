@@ -18,7 +18,8 @@ Commits after the issue's are cut from the repository's history, so the fix is n
 `prepare` (clone, virtual environment, the project's own dependencies) needs the network, the session does not.
 
 The set (`SET/sessions.jsonl`, `manifest.json`) holds each conversation once with a row a turn: the messages it had, the
-tokens of the reply, and how much of the reply copies its context (copying.py). The
+tokens of the reply, how much of the reply copies its context (copying.py), and what came next: a tool, with the seconds it
+took, or the user. The
 history keeps the model's thinking, as the agent sent it back. The home directory, user and host names of the
 machine are replaced. The raw recordings stay in SET/rec; a session that is there is not recorded again, and one that
 ended early (a timeout, a failed agent) stays out of the set. projects.json lists one task a repository, in the order
@@ -90,10 +91,7 @@ COPIED = {
                   "the code, its tests and its documentation, edit by edit."),
     "show": (3, "Ask the agent to put into its reply the complete current text of a file or of some functions, word for word, without comments."),
 }
-AREAS = ("scheduling", "text layout", "geometry", "compression", "graph search", "caching", "permissions", "calendars and time zones", "undo and history",
-         "simulation", "colour", "audio", "units of measurement", "search indexes", "state machines", "retries and timeouts", "accounting", "board games",
-         "maps and routes", "spelling", "image formats", "plugins", "backups", "random numbers", "matrices", "puzzles", "queues", "translation",
-         "voting", "file synchronisation", "error correction", "recommendations")  # a new subject for each message of a `new` session
+AREAS = tuple(Path(__file__).with_name("subjects.txt").read_text().split("\n")[:-1])  # a new subject for each message of a `new` session
 KINDS = {  # the work of a session: what the user is told about it, how it opens, its moves
     "mixed": ("", "Write your first message: put the issue in your own words and ask the agent to fix it, with a test.", MOVES),
     "new": ("\n\nWhat you want in this session is new writing in the agent's own words: designs, explanations, articles and self-contained "
@@ -128,14 +126,17 @@ def model_of(url: str) -> str:
         return json.loads(r.read())["data"][0]["id"]
 
 
-def spawn(cmd: list[str], cwd: Path, env: dict, timeout: float) -> tuple[int | None, str]:
-    """Run to its end or the timeout, then stop everything it started; (exit code, or None at the timeout; output)."""
+def spawn(cmd: list[str], cwd: Path, env: dict, timeout: float, stop=lambda: False) -> tuple[int | None, str]:
+    """Run to its end, the timeout or `stop()`, then stop everything it started; (exit code, or None when cut off; output)."""
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, errors="replace", start_new_session=True)
-    try:
-        out, code = p.communicate(timeout=timeout)[0], p.returncode
-    except subprocess.TimeoutExpired:
-        out, code = "", None
+    out, code, end = "", None, time.monotonic() + timeout
+    while time.monotonic() < end and not stop():
+        try:
+            out, code = p.communicate(timeout=min(2, timeout))[0], p.returncode
+            break
+        except subprocess.TimeoutExpired:
+            pass
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -156,9 +157,10 @@ class Project:
         return {"HOME": f"{d}/home", "TMPDIR": f"{d}/tmp", "CLAUDE_CODE_TMPDIR": f"{d}/tmp", "LANG": "C.UTF-8", "TERM": "dumb",
                 "PATH": f"{d}/venv/bin:/usr/local/bin:/usr/bin:/bin", "VIRTUAL_ENV": f"{d}/venv", "GIT_CONFIG_NOSYSTEM": "1", **who, **more}
 
-    def run(self, *cmd: str, port: int | None = None, setup: bool = False, timeout: float = 600, **env: str) -> tuple[int | None, str]:
+    def run(self, *cmd: str, port: int | None = None, setup: bool = False, timeout: float = 600,
+            stop=lambda: False, **env: str) -> tuple[int | None, str]:
         """In the sandbox. Only the setup, before any agent ran here, has the network."""
-        return spawn([*self.box.command(self.dir, [self.claude], self.python, port, setup), *cmd], self.repo, self.env(**env), timeout)
+        return spawn([*self.box.command(self.dir, [self.claude], self.python, port, setup), *cmd], self.repo, self.env(**env), timeout, stop)
 
     def prepare(self) -> None:
         """The repository at the issue's commit without what came after, and an environment its tests run in."""
@@ -209,15 +211,20 @@ def prompts(kind: str) -> dict:
 
 
 def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random,
-                 effort: str = "off", room: int = 0, kind: str = "mixed") -> tuple[str, str]:
+                 effort: str = "off", room: int = 0, kind: str = "mixed", asks: list[tuple[str, str]] | None = None) -> tuple[str, str]:
     """(move, text): the user's next message after `seen`, its messages so far and what each brought. `effort` "off" turns
-    thinking off; another level is sent as reasoning_effort, with `room` tokens for it on top of the message's."""
+    thinking off; another level is sent as reasoning_effort, with `room` tokens for it on top of the message's. `asks`: the (move, subject)
+    of each message after the first, where they are dealt beforehand."""
     work, order, moves = KINDS[kind]
     system, move = USER.format(repo=project.spec["repo"], issue=project.spec["issue"], work=work), "open"
     if seen:
         move = rng.choices(list(moves), [w for w, _ in moves.values()])[0]
+        if asks:
+            move, area = asks[(len(seen) - 1) % len(asks)]
         order = moves[move][1]
-        if kind == "new":  # left to itself the model asks for the same few subjects in every session
+        if asks:
+            order += f" Subject area: {area}."
+        elif kind == "new":  # left to itself the model asks for the same few subjects in every session
             areas = list(AREAS)
             random.Random(project.spec["repo"]).shuffle(areas)
             order += f" Subject area: {areas[(len(seen) - 1) % len(areas)]}."
@@ -227,6 +234,11 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
         msgs += [{"role": "user", "content": ask}, {"role": "assistant", "content": said}]
         ask = came
     msgs.append({"role": "user", "content": f"{ask}\n\n[{order}]"})
+    return move, say(url, model, msgs, rng, effort, room)
+
+
+def say(url: str, model: str, msgs: list[dict], rng: random.Random, effort: str, room: int) -> str:
+    """What the model playing the user answers, or "" when it cannot in three tries."""
     body = {"model": model, "messages": msgs, "max_tokens": MESSAGE_TOKENS, "temperature": 1.0, "top_p": 0.95}
     if effort == "off":
         body["chat_template_kwargs"] = {"enable_thinking": False}
@@ -239,8 +251,8 @@ def next_message(url: str, model: str, project: Project, seen: list[tuple[str, s
             choice = json.loads(r.read())["choices"][0]
         text = (choice["message"].get("content") or "").split("</think>")[-1].strip()
         if text and choice.get("finish_reason") != "length":
-            return move, text
-    return move, ""
+            return text
+    return ""
 
 
 def filled(size: int, limit: int, said: str) -> bool:
@@ -268,15 +280,16 @@ def record(project: Project, args, about: dict) -> dict:
            "DISABLE_COMPACT": "1", "DISABLE_AUTO_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
            "DISABLE_AUTOUPDATER": "1", "API_TIMEOUT_MS": "3600000"}
     rng, seen, log, t0, end = random.Random(f"{args.seed}:{project.spec['instance_id']}"), [], [], time.time(), None
-    size = 0
+    size, at_most = 0, about.get("target_tokens") if about.get("setting") else None  # a planned length (lengths.py) cuts within a message
+    over = lambda: at_most is not None and rec.exists() and last_prompt(rec) > at_most  # noqa: E731
     try:
         while end is None:
-            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens, about["kind"])
+            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens, about["kind"], about.get("asks"))
             if not said:
                 end = "the user wrote nothing"
                 break
             code, out = project.run(str(project.claude), "-p", said, "--tools", TOOLS, "--dangerously-skip-permissions", "--strict-mcp-config",
-                                    "--output-format", "json", *(["--continue"] if seen else []), port=port, timeout=MESSAGE_S,
+                                    "--output-format", "json", *(["--continue"] if seen else []), port=port, timeout=MESSAGE_S, stop=over,
                                     CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(min(32000, (args.limit - size) // 2)), **env)
             try:
                 result = json.loads(out.strip().splitlines()[-1])
@@ -288,7 +301,9 @@ def record(project: Project, args, about: dict) -> dict:
             print(f"{time.strftime('%T')} {project.name}: message {len(log)} ({move}), {result.get('num_turns')} steps, {size} tokens", flush=True)
             closing = str(result.get("result") or "")
             seen.append((said, f"{closing[:6000]}\n\nChanged so far:\n{changed.strip() or 'nothing'}"))
-            if size >= args.tokens or result.get("is_error") and filled(used(rec), args.limit, closing):
+            if over():
+                end = COMPLETE
+            elif at_most is None and size >= args.tokens or result.get("is_error") and filled(used(rec), args.limit, closing):
                 end = COMPLETE
             elif code is None:
                 end = f"one message took over {MESSAGE_S} s"
@@ -314,7 +329,14 @@ def used(rec: Path) -> int:
 
 
 def last_usage(rec: Path) -> list[dict]:
-    return [anthropic.usage(gzip.decompress(f.read_bytes())) for f in sorted(rec.glob("*.resp.gz"))[-4:]]
+    return [usage_of(f) for f in sorted(rec.glob("*.resp.gz"))[-4:]]
+
+
+def usage_of(resp: Path) -> dict:
+    try:
+        return anthropic.usage(gzip.decompress(resp.read_bytes()))
+    except (EOFError, OSError):  # being written: a planned length is watched while the agent works
+        return {"prompt_tokens": 0, "completion_tokens": 0}
 
 
 # ---------------------------------------------------------------- recording -> set
@@ -333,10 +355,13 @@ def reply_of(blocks: list[dict]) -> dict:
             "tool_calls": [{"function": {"name": b["name"], "arguments": b["args_text"]}} for b in blocks if b["type"] == "tool_use"]}
 
 
-def session(rec: Path, spec: dict, tok) -> dict:
-    """The recorded conversation as the set holds it."""
+def session(rec: Path, spec: dict, tok, at_most: int | None = None) -> dict:
+    """The recorded conversation as the set holds it, up to its last prompt of `at_most` tokens."""
     clean, turns = cleaner(), []
-    for line in (rec / "index.jsonl").read_text().splitlines():
+    if (rec / "chat.json").exists():
+        from evals.infer_bench import lengths
+        turns = lengths.turns(rec)
+    for line in (rec / "index.jsonl").read_text().splitlines() if not turns else ():
         r = json.loads(line)
         if r.get("status") != 200 or r["path"].split("?")[0] != "/v1/messages":
             continue
@@ -349,12 +374,15 @@ def session(rec: Path, spec: dict, tok) -> dict:
             req["system"] = [b for b in req["system"] if not b.get("text", "").startswith("x-anthropic-billing-header")]
         chat = anthropic.to_chat(req, thinking=True)
         reply = reply_of(agent_traffic.messages_response(raw, not raw.lstrip().startswith(b"{"))["blocks"])
-        t = {"messages": chat["messages"], "tools": chat["tools"], "reply": reply, "usage": usage, "seconds": round(r["t_end"] - r["t0"], 2)}
+        t = {"messages": chat["messages"], "tools": chat["tools"], "reply": reply, "usage": usage, "seconds": round(r["t_end"] - r["t0"], 2),
+             "t0": r["t0"], "t_end": r["t_end"]}
         if turns and turns[-1]["messages"] == t["messages"]:
             turns.pop()  # sent again
         turns.append(t)
     if not turns:
         raise SystemExit(f"infer-bench: {rec} holds no turn")
+    if at_most:  # the session as it was when its prompt last fitted
+        turns = turns[:next((i for i, t in enumerate(turns) if t["usage"]["prompt_tokens"] > at_most), len(turns))]
     messages, rows = turns[-1]["messages"], []
     for i, t in enumerate(turns):
         n = len(t["messages"])
@@ -362,6 +390,9 @@ def session(rec: Path, spec: dict, tok) -> dict:
                      **({} if t["messages"] == messages[:n] else {"messages": t["messages"]}),
                      "recorded_prompt_tokens": t["usage"]["prompt_tokens"], "target_output_tokens": t["usage"]["completion_tokens"],
                      "recorded_seconds": t["seconds"]})
+        if i + 1 < len(turns):  # a person's pause is not recorded: this user answers at the speed of a machine
+            tool = any(m["role"] == "tool" for m in turns[i + 1]["messages"][n:])  # a reminder's text may follow a result
+            rows[-1].update(then="tool" if tool else "user", **({"tool_seconds": round(turns[i + 1]["t0"] - t["t_end"], 2)} if tool else {}))
     task = {"task_id": spec["instance_id"], "repo": spec["repo"], "license": spec["license"], "tools": turns[-1]["tools"],
             "messages": messages, "rows": rows}
     said = {r["turn_id"]: copying.reply_text(t["reply"]) for r, t in zip(rows, turns)}
@@ -381,9 +412,13 @@ def shares(rows: list[dict]) -> dict:
     return {"copied": mean("copied", n), "thinking": mean("thinking", n), "copied_reply": mean("copied_reply", said)}
 
 
-def write_set(out: Path, found: list[tuple[dict, dict]], **about) -> dict:
+def write_set(out: Path, found: list[tuple[dict, dict]], planned: list[dict] | None = None, **about) -> dict:
+    """`planned`: what each session was to be (lengths.py), kept with it."""
     tok = copying.tokenizer()
-    made = [session(out / "rec" / spec["repo"].split("/")[1], spec, tok) for spec, _ in found]
+    made = [session(out / "rec" / spec["repo"].split("/")[1], spec, tok, plan.get("target_tokens"))
+            for (spec, _), plan in zip(found, planned or [{}] * len(found))]
+    for s, plan in zip(made, planned or ()):
+        s.update(plan)
     path = out / "sessions.jsonl"
     path.write_text("".join(json.dumps(s, ensure_ascii=False) + "\n" for s in made), encoding="utf-8")
     rows = [r for s in made for r in s["rows"]]
@@ -391,8 +426,8 @@ def write_set(out: Path, found: list[tuple[dict, dict]], **about) -> dict:
     manifest = {"name": "infer-bench sessions", "version": 1, "sha256": digest(path), **about,
                 "issues": json.loads(PROJECTS.read_text())["source"], "turns": len(rows), "output_tokens": tokens,
                 **shares(rows),
-                "sessions": [{"task_id": s["task_id"], "repo": s["repo"], "license": s["license"], "turns": len(s["rows"]),
-                              "user_messages": len(r["messages"]), "end_tokens": s["rows"][-1]["recorded_prompt_tokens"],
+                "sessions": [{"task_id": s["task_id"], **{k: s[k] for k in (planned or [{}])[0]}, "repo": s["repo"], "license": s["license"], "turns": len(s["rows"]),
+                              "user_messages": len(s["rows"]) if s.get("setting") == "chat" else len(r["messages"]), "end_tokens": s["rows"][-1]["recorded_prompt_tokens"],
                               "output_tokens": sum(x["target_output_tokens"] for x in s["rows"]), **shares(s["rows"]), "end": r["end"], "seconds": r["seconds"],
                               "rewritten_turns": sum("messages" in x for x in s["rows"])} for s, (_, r) in zip(made, found)]}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
@@ -423,6 +458,9 @@ def shard(text: str | None) -> tuple[int, None, int]:
 
 
 def cmd(args) -> int:
+    if args.each:
+        from evals.infer_bench import lengths
+        return lengths.cmd(args)
     out, work = Path(args.out).resolve(), Path(args.work).resolve()
     known = json.loads(PROJECTS.read_text())["projects"]
     if args.projects:
@@ -494,6 +532,10 @@ def add_parser(sub) -> None:
     p.add_argument("--url", help="the server the agent works with (Anthropic Messages)")
     p.add_argument("--out", required=True, help="the set's directory")
     p.add_argument("--sessions", type=int, default=8)
+    p.add_argument("--each", type=int, metavar="N", help="instead of --sessions, --tokens and --kind: N sessions ending at each of 1K, 2K, 4K ... "
+                   "128K tokens, the three kinds in equal parts (lengths.py)")
+    p.add_argument("--first", type=int, metavar="M", help="with --each: only the plan's first M sessions; 24 are one of each length and kind")
+    p.add_argument("--chat-effort", help="with --each: the reasoning_effort of the replies in its chats (default: the server's)")
     p.add_argument("--kind", choices=tuple(KINDS), default="mixed", help="the work asked for: new writing, a developer's mixed day (default), or "
                    "mechanical changes that keep the text; one --out a kind")
     p.add_argument("--parallel", type=int, default=4, help="sessions at a time (default %(default)s)")

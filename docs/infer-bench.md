@@ -222,6 +222,19 @@ A model that cannot turn its thinking off plays the user with `--user-effort low
 that thinking, apart from the message's. On several machines, give each `--shard I/N` and one shared `--out`, then run once with
 `--write`: the set takes the first `--sessions` recordings that reached the length, in the order of `projects.json`.
 
+**Sessions at every length.** `gather --each N` makes N sessions that end at each of 1K, 2K, 4K ... 128K tokens, the three
+kinds in equal parts (`lengths.py`). A session is recorded at its own length, not cut from a longer one: it stops at the first
+prompt that does not fit. Claude Code's own prompt and tools take 5.2K to 5.5K tokens, so 1K to 8K are plain chats: a developer and
+an assistant without tools, with code of a real repository pasted into the messages. 32K to 128K are Claude Code, and 16K is half
+of each, to tell what the length changes from what the setting changes. A chat has no tool calls and almost no fixed prompt, and
+the thinking of earlier replies is not sent back, which Claude Code does. Each session has a repository and an issue of its own
+(400 for `--each 50`), and no two messages of `new` sessions are given the same form and subject.
+
+The plan depends on N alone, and `--first 24` is one session of each length and kind. `--shard I/M` records a part of it with every
+length in it; parts are independent, share one `--out`, and one that was stopped goes on where it was when started again. `--write` makes the set
+and a table of what each length and kind has. A session that jumps over its length (its last fitting prompt is under half of it) or fails is recorded again, three tries in all;
+the failed ones stay in `SET/failed`. The copied share is shown and decides nothing.
+
 **One number.** At each number of agents, the reference's seconds for the recorded replies over the run's: the waits for
 first tokens plus the recorded tokens at the rate the engine wrote its own, over the same turns; over the loads, the geometric mean. N agents that always wait for a reply share a throughput of N times the speed each
 of them sees, so the logarithm of this number is the mean distance between the two frontiers along those lines. Several

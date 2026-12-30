@@ -1395,6 +1395,7 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed(server, tmp_path, mon
     m = gather.write_set(out, [(spec, {"end": "reached the length", "seconds": 1, "messages": [{}]})], kind="copied", model="m")
     [s] = gather.load(out)
     assert home not in (out / "sessions.jsonl").read_text() and s["messages"][0]["content"] == "You code."
+    assert [(r.get("then"), r.get("tool_seconds")) for r in s["rows"]] == [("tool", 0.5), ("tool", 0.5), (None, None)]
     shares = [r["copied_reply"] for r in s["rows"]]
     assert shares[1] > 0.8 > 0.3 > max(shares[0], shares[2]) and all(0 < r["thinking"] < 0.5 for r in s["rows"])
     assert m["kind"] == "copied" and 0.3 < m["copied"] < 0.8 and m["sessions"][0]["copied_reply"] == m["copied_reply"] and m["sessions"][0]["rewritten_turns"] == 0
@@ -1624,3 +1625,87 @@ def test_perf_keeps_the_kinds_of_session_apart():
     pts = perf.points("r", {k: cell(k, *v) for k, v in {"copied": (200, 50), "new": (100, 25)}.items()})
     perf.mark(pts)
     assert [(p["kind"], p["frontier"]) for p in pts] == [("new", True), ("copied", True)]  # a slower kind is not a beaten setting
+
+
+def test_the_plan_gives_each_length_every_kind_and_each_session_its_own_work():
+    from collections import Counter
+
+    from evals.infer_bench import gather, lengths
+    slots = lengths.plan(50)
+    assert len(slots) == 400 and set(Counter(s["target_tokens"] for s in slots).values()) == {50}
+    assert set(Counter((s["target_tokens"], s["kind"]) for s in slots).values()) == {16, 17}
+    assert len({(s["target_tokens"], s["kind"]) for s in slots[:24]}) == 24 and slots[:24] == lengths.plan(3)
+    assert Counter(s["setting"] for s in slots if s["target_tokens"] == 16384) == {"agent": 25, "chat": 25}
+    names = [s["project"]["repo"].split("/")[1].lower() for s in slots]
+    assert len(set(names)) == 400
+    asks = [a for s in slots for a in s.get("asks", ())]
+    assert len(asks) == len(set(asks)) and all(len({area for _, area in s["asks"]}) == len(s["asks"]) for s in slots if s["kind"] == "new")
+    assert all("path" in s["project"] for s in slots if s["setting"] == "chat")
+    listed = [p["repo"] for p in json.loads(gather.PROJECTS.read_text())["projects"]]
+    assert all(s["project"]["repo"] in listed for s in slots if (s["setting"], s["kind"]) == ("agent", "mixed"))
+    for i in range(4):
+        assert len({s["target_tokens"] for s in sorted(slots, key=lambda s: -s["target_tokens"])[slice(*gather.shard(f"{i}/40"))]}) == 8
+
+
+def test_code_to_paste_starts_at_the_fix_and_keeps_whole_functions():
+    from evals.infer_bench import lengths
+    text = "import os\n\n" + "".join(f"@wraps\ndef part_{i}(x):\n    return x * {i}\n\n" for i in range(20))
+    first, *rest = lengths.pieces(text, 100, 23)
+    assert first.startswith("@wraps\ndef part_5(x)") and all(p.startswith(("@wraps\ndef", "import os")) for p in rest)
+    assert sorted("\n".join([first, *rest]).split()) == sorted(text.split())
+    assert len(lengths.pieces("def f():\n" + "    x = 1\n" * 500, 200, 1)[0]) <= 300
+
+
+def test_a_planned_chat_ends_at_its_length_and_is_tried_again(tmp_path, monkeypatch):
+    import io
+
+    from evals.infer_bench import gather, lengths
+    asked, big = [], [True]
+
+    def urlopen(req, timeout):
+        body = json.loads(req.data)
+        size = sum(len(m["content"]) for m in body["messages"]) // 4
+        if body["messages"][0]["content"].startswith("You are a coding assistant"):
+            asked.append(body["messages"])
+            words = 900 if big else 90  # the first try jumps over the length
+            big.clear()
+            message = {"content": " ".join(f"w{i}" for i in range(words)), "reasoning_content": "hm"}
+        else:
+            message = {"content": "Rewrite it."}
+        return io.BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": "stop"}], "usage": {"prompt_tokens": size, "completion_tokens": 100}}).encode())
+    monkeypatch.setattr(gather.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gather, "model_of", lambda url: "m")
+    monkeypatch.setattr(lengths, "source", lambda project: "".join(f"def part_{i}(x):\n    return x * {i}\n\n" for i in range(200)))
+    [slot] = [s for s in lengths.plan(3) if (s["target_tokens"], s["kind"]) == (1024, "copied")]
+    monkeypatch.setattr(lengths, "plan", lambda each: [slot])
+    args = ["gather", "--url", "http://x", "--each", "3", "--out", str(tmp_path / "set"), "--work", str(tmp_path / "work"), "--python", sys.executable]
+    assert run.main(args) == 0
+    [s] = gather.load(tmp_path / "set")
+    assert (s["kind"], s["setting"], s["target_tokens"]) == ("copied", "chat", 1024) and 512 <= s["rows"][-1]["recorded_prompt_tokens"] <= 1024
+    assert "```python\ndef part_" in s["messages"][1]["content"] and not any("reasoning_content" in m for m in s["messages"]) and s["rows"][0]["thinking"] > 0
+    assert len(list((tmp_path / "set" / "failed").iterdir())) == 1
+    n = len(asked)
+    assert run.main(args) == 0 and len(asked) == n  # nothing is recorded twice
+    [m] = json.loads((tmp_path / "set" / "manifest.json").read_text())["sessions"]
+    assert m["end_tokens"] == s["rows"][-1]["recorded_prompt_tokens"] and m["kind"] == "copied"
+
+
+def test_a_planned_agent_session_keeps_the_turns_that_fit(tmp_path, monkeypatch):
+    import gzip
+
+    from evals.infer_bench import copying, gather, lengths
+    rec, messages, index = tmp_path / "rec", [{"role": "user", "content": "go"}], []
+    rec.mkdir()
+    for i, size in enumerate((6000, 9000, 15_000, 21_000)):
+        reply = {"type": "message", "content": [{"type": "text", "text": f"step {i}"}], "stop_reason": "end_turn", "usage": {"input_tokens": size, "output_tokens": 5}}
+        tools = [{"name": "Bash", "input_schema": {}}]
+        (rec / f"{i:06d}.req.json.gz").write_bytes(gzip.compress(json.dumps({"messages": messages, "tools": tools}).encode()))
+        (rec / f"{i:06d}.resp.gz").write_bytes(gzip.compress(json.dumps(reply).encode()))
+        index.append({"seq": i, "t0": i, "t_end": i + 1, "path": "/v1/messages", "status": 200})
+        messages = [*messages, {"role": "assistant", "content": f"step {i}"}, {"role": "user", "content": "go"}]
+    (rec / "index.jsonl").write_text("".join(json.dumps(r) + "\n" for r in index))
+    s = gather.session(rec, {"repo": "o/a", "license": "MIT", "instance_id": "a-1"}, copying.tokenizer(), 16_384)
+    assert [r["recorded_prompt_tokens"] for r in s["rows"]] == [6000, 9000, 15_000] and len(s["messages"]) == 5
+    assert lengths.short(rec, 16_384) is None and "4 turns fit" in lengths.short(rec, 131_072)
+    code, _ = gather.spawn(["sleep", "30"], tmp_path, {"PATH": "/usr/bin:/bin"}, 20, lambda: True)
+    assert code is None
