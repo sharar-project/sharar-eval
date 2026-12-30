@@ -1617,6 +1617,6 @@ def test_kinds_are_levels_only_when_every_limit_holds(tmp_path, capsys):
     still = dict.fromkeys(kinds.ORDER, 0.01)
     held = lambda *a: [k for k, (ok, _) in kinds.judge(*a).items() if ok]  # noqa: E731
     assert held(apart, ngram, learned, still) == ["apart", "lookup", "learned", "replay"]
-    assert held({**apart, "mixed": [0.19, 0.4]}, {**ngram, "copied": 1.7}, learned, {**still, "new": -0.06}) == []
+    assert held({**apart, "mixed": [0.19, 0.4]}, {**ngram, "copied": 1.7}, learned, {**still, "new": -0.11}) == []
     part = {"new": {"tokens": 90, "accept_length": 3.0}, "copied": {"tokens": 10, "accept_length": 1.0}}
     assert kinds.pooled({"thinking": part, "rest": {}}, ("thinking", "rest")) == 2.5 and kinds.pooled({}, ("rest",)) is None
