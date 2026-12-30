@@ -190,10 +190,25 @@ copied when the lookup names it. A gain on copied tokens alone is copying; a loo
 ones, and adding a perfect one to a learned drafter moved its new-token number by 0.1% (simulated on 1,300 logged
 replies of Flash-Next and Muse).
 
-Whole turns also get a level, low (under 30% copied), mixed or high (from 50%), which only checks that a set holds
-enough of each: in the public sessions they hold 57%, 27% and 16% of the tokens. No speed is reported by level. Turns
-are mixtures: the low ones still hold 37% of the copied tokens, and two turns in five are within 5 points of a cutoff. New does not
-mean hard either: a learned drafter names 53% of the new tokens of sampled thinking and 88% of GSM8K's.
+New does not mean hard: a learned drafter names 53% of the new tokens of sampled thinking and 88% of GSM8K's.
+
+**Three kinds of session.** `gather --kind new|mixed|copied` sets the work the user asks for, as SPEED-Bench's categories
+do: designs, explanations and self-contained new modules; a developer's day from an issue on (the default); or files
+rewritten, moved and renamed with their text kept. The kind comes from the work, and the measured copied share only checks it. Sessions
+cannot be sorted into levels afterwards: eight mixed ones on Qwen4 all copied 31% to 40%, and the 64 public ones 25% to
+40%. Nor can turns: those under 30% hold a third of all copied tokens.
+
+The kinds count as levels when `infer-bench kinds --ngram RUN --learned RUN` says so, over one run with an n-gram
+drafter and one with a learned drafter on the same three sets. Its limits were set before any trial:
+
+| Limit | Holds when |
+|---|---|
+| apart | every `new` session copied less than every `mixed` one, and every `mixed` one less than every `copied` one |
+| lookup | the n-gram drafter's accepted length rises from kind to kind, and is at least 1.5 times as long on `copied` as on `new` |
+| learned | the learned drafter's lead over it is at least 1.2 times as large on `new` as on `copied` |
+| replay | each kind's live replies copy within 10 points of the recorded ones |
+
+They are tried on whole replies, then on the text outside thinking. *Not tried on a model yet.*
 
 **Sessions for a model.** `infer-bench gather --url URL --out SET --python PYTHON3.10` makes a set with the model that is
 served: Claude Code works on real repositories (`projects.json`: the commit before an issue's fix), and the same model,
@@ -201,7 +216,7 @@ or `--user-url`'s, plays the user. It sees the agent's closing messages and the 
 from them: an extension, a correction, something new to write, a question, a change of mind, in seeded proportions. One
 piece of work goes on until a prompt reaches 235K tokens or the agent has filled its window (Claude Code keeps
 about 23K of 256K free), without compaction. The set is pinned by its
-manifest, labelled by level and replayed with `--corpus traces:SET --dispatch agents:N/T`.
+manifest, which has each session's copied share, and replayed with `--corpus traces:SET --dispatch agents:N/T`.
 
 The agent runs in a sandbox (`sandbox.py`): Landlock, or bubblewrap on a kernel without Landlock's network rules (before
 Linux 6.12). It writes to its own directory only and reaches only the recording proxy. `gather` tries the sandbox with files, a

@@ -1364,10 +1364,9 @@ def test_copied_tokens_are_those_a_lookup_names():
     assert s["thinking"] == {"new": {"tokens": 2, "accept_length": 2.0, "ngram_accept_length": 1.0}}
     assert s["rest"]["copied"]["tokens"] == 27 and s["rest"]["copied"]["accept_length"] == 15.0
     assert s["rest"]["copied"]["ngram_accept_length"] == pytest.approx(27 / (3 + 3 / 3), abs=0.01) and copying.split([], 7) is None
-    assert [copying.level(x) for x in (0.0, 0.29, 0.3, 0.5, 1.0)] == ["low", "low", "mixed", "high", "high"]
 
 
-def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_path, monkeypatch):
+def test_a_recorded_session_becomes_a_set_that_is_replayed(server, tmp_path, monkeypatch):
     import gzip
 
     from evals.infer_bench import gather
@@ -1393,10 +1392,12 @@ def test_a_recorded_session_becomes_a_set_that_is_replayed_by_level(server, tmp_
                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": code}]}]
     (rec / "index.jsonl").write_text("".join(json.dumps(r) + "\n" for r in index))
     spec = {"repo": "pallets/click", "license": "BSD-3-Clause", "instance_id": "click-1"}
-    m = gather.write_set(out, [(spec, {"end": "reached the length", "seconds": 1, "messages": [{}]})], model="m")
+    m = gather.write_set(out, [(spec, {"end": "reached the length", "seconds": 1, "messages": [{}]})], kind="copied", model="m")
     [s] = gather.load(out)
     assert home not in (out / "sessions.jsonl").read_text() and s["messages"][0]["content"] == "You code."
-    assert [r["level"] for r in s["rows"]] == ["low", "high", "low"] and m["sessions"][0]["rewritten_turns"] == 0
+    shares = [r["copied_reply"] for r in s["rows"]]
+    assert shares[1] > 0.8 > 0.3 > max(shares[0], shares[2]) and all(0 < r["thinking"] < 0.5 for r in s["rows"])
+    assert m["kind"] == "copied" and 0.3 < m["copied"] < 0.8 and m["sessions"][0]["copied_reply"] == m["copied_reply"] and m["sessions"][0]["rewritten_turns"] == 0
     assert s["messages"][2]["reasoning_content"] == "thought 0" and s["messages"][2]["tool_calls"][0]["function"]["name"] == "Bash"
     assert run.main(["run", "--url", server, "--corpus", f"traces:{out}", "--dispatch", "agents:1/2", "--engine", "hibana", "--out", str(tmp_path / "run")]) == 0
     [cell] = [json.loads(p.read_text()) for p in (tmp_path / "run" / "cells").glob("*/cell.json")]
@@ -1442,7 +1443,7 @@ def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkey
     from evals.infer_bench import gather
     wrote = {}
     monkeypatch.setattr(gather, "write_set", lambda out, found, **about: wrote.update(repos=[s["repo"] for s, _ in found], **about)
-                        or {"turns": 0, "output_tokens": 0, "levels": {}, "sessions": []})
+                        or {"turns": 0, "output_tokens": 0, "kind": about["kind"], "copied": 0, "thinking": 0, "copied_reply": 0, "sessions": []})
     known = [{"repo": f"o/{n}"} for n in "abcd"]
 
     def ended(name, end, model="m", size=100_000):
@@ -1451,7 +1452,7 @@ def test_a_set_is_written_from_complete_sessions_recorded_alike(tmp_path, monkey
         (d / "session.json").write_text(json.dumps({"end": end, "about": {"model": model}, "messages": [{"prompt_tokens": size}]}))
     for name, end in (("d", gather.COMPLETE), ("c", gather.COMPLETE), ("a", "one message took over 5400 s"), ("b", gather.COMPLETE)):
         ended(name, end)
-    assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote == {"repos": ["o/b", "o/c"], "model": "m"}
+    assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote == {"repos": ["o/b", "o/c"], "kind": "mixed", "model": "m"}
     ended("a", "the agent failed: Prompt is too long", size=238_000)
     assert gather.finish(tmp_path, known, 2, 262_144) == 0 and wrote["repos"] == ["o/a", "o/b"]
     ended("b", gather.COMPLETE, "another")
@@ -1521,7 +1522,7 @@ def test_a_session_that_filled_its_window_is_complete(server, tmp_path, monkeypa
     monkeypatch.setattr(gather, "last_prompt", lambda rec: size - 10_000 if len(room) < 2 else size)
     args = SimpleNamespace(out=tmp_path, url=server, user_url=None, user_effort="off", user_thinking_tokens=0, seed=0, limit=262_144,
                            tokens=240_000, hours=1)
-    assert gather.record(project, args, {"model": "m", "user_model": "m"})["end"] == end
+    assert gather.record(project, args, {"kind": "mixed", "model": "m", "user_model": "m"})["end"] == end
     assert room == [32000, min(32000, (262_144 - size + 10_000) // 2)]
 
 
@@ -1589,3 +1590,33 @@ def test_a_stream_with_token_ids_gives_the_draft_rounds(monkeypatch):
     assert s["thinking"] == {} and s["rest"]["copied"]["tokens"] == 2 and s["rest"]["new"]["accept_length"] == 3.0
     assert copying.merged(recs, {"accepted": 12}) is None and copying.merged(recs, None) is None
     assert "server counted 1" in copying.merged(recs, {"accepted": 1})
+
+
+def test_the_kind_sets_what_the_user_asks_for(tmp_path, monkeypatch):
+    import io
+    import random
+
+    from evals.infer_bench import gather
+    bodies = []
+
+    def urlopen(req, timeout):
+        bodies.append(json.loads(req.data)["messages"])
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": "Do it."}, "finish_reason": "stop"}]}).encode())
+    monkeypatch.setattr(gather.urllib.request, "urlopen", urlopen)
+    project = gather.Project({"repo": "o/a", "issue": "it breaks"}, tmp_path, Path("/x/bin/python"), Path("/claude"), None)
+    for kind, (work, opening, moves) in gather.KINDS.items():
+        assert gather.next_message("http://x", "m", project, [], random.Random(0), kind=kind)[0] == "open"
+        assert opening in bodies[-1][-1]["content"] and work in bodies[-1][0]["content"] and "it breaks" in bodies[-1][0]["content"]
+        assert gather.next_message("http://x", "m", project, [("a", "b")], random.Random(0), kind=kind)[0] in moves
+
+
+def test_kinds_are_levels_only_when_every_limit_holds(tmp_path, capsys):
+    from evals.infer_bench import kinds
+    apart = {"new": [0.1, 0.2], "mixed": [0.31, 0.4], "copied": [0.6, 0.7]}
+    ngram, learned = {"new": 1.2, "mixed": 1.5, "copied": 2.2}, {"new": 2.7, "mixed": 3.1, "copied": 3.8}
+    still = dict.fromkeys(kinds.ORDER, 0.01)
+    held = lambda *a: [k for k, (ok, _) in kinds.judge(*a).items() if ok]  # noqa: E731
+    assert held(apart, ngram, learned, still) == ["apart", "lookup", "learned", "replay"]
+    assert held({**apart, "mixed": [0.19, 0.4]}, {**ngram, "copied": 1.7}, learned, {**still, "new": -0.06}) == []
+    part = {"new": {"tokens": 90, "accept_length": 3.0}, "copied": {"tokens": 10, "accept_length": 1.0}}
+    assert kinds.pooled({"thinking": part, "rest": {}}, ("thinking", "rest")) == 2.5 and kinds.pooled({}, ("rest",)) is None

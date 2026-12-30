@@ -13,9 +13,8 @@ simulation (Flash-Next, Muse). Thinking and the rest are kept apart: both hold c
 New is not the same as hard: a learned drafter names from half (sampled thinking) to nine tenths (grade-school math) of
 the new tokens.
 
-A turn as a whole gets a level by its copied share (label()). That only says whether a set of sessions holds enough of
-each: turns are mixtures, the `low` ones hold a third of all copied tokens, and two turns in five are within 0.05 of a
-cutoff, so no speed is reported by level.
+label() gives a turn's copied share. It makes no level: turns are mixtures, those under 30% hold a third of all copied tokens.
+A level is a kind of session, set by the work asked for (gather.KINDS, kinds.py).
 """
 from __future__ import annotations
 
@@ -25,7 +24,7 @@ from pathlib import Path
 
 KEYS = (8, 5, 3)
 DEPTH = 7
-LEVELS = (("low", 0.0), ("mixed", 0.3), ("high", 0.5))  # a level's lowest share: half, a quarter and a sixth of `claude-code`'s tokens
+THINK_END = "\n</think>\n\n"
 
 
 def tokenizer():
@@ -84,10 +83,17 @@ def replies(task: dict, tok, texts):
 
 
 def label(task: dict, tok, texts) -> None:
-    """Each row's level, from its recorded reply."""
+    """Of each row's recorded reply: the copied share, the share that is thinking, and the copied share outside it."""
+    share = lambda hits: round(sum(hits) / max(1, len(hits)), 4)  # noqa: E731
     for row, hits in replies(task, tok, texts):
-        copied = sum(hits) / max(1, len(hits))
-        row.update(copied=round(copied, 4), level=level(copied))
+        n = thinking(texts(row), tok)
+        row.update(copied=share(hits), thinking=round(n / max(1, len(hits)), 4), copied_reply=share(hits[n:]))
+
+
+def thinking(text: str, tok) -> int:
+    """Tokens of a reply_text up to the end of its thinking."""
+    head, end, _ = text.partition(THINK_END)
+    return len(tok.encode(head + end, add_special_tokens=False).ids) if head and end else 0
 
 
 def reply_text(m: dict) -> str:
@@ -101,7 +107,7 @@ def reply_text(m: dict) -> str:
             args = {"": args}
         calls += f"<tool_call>\n<function={c['function']['name']}>\n" + "".join(
             f"<parameter={k}>\n{v if isinstance(v, str) else json.dumps(v)}\n</parameter>\n" for k, v in args.items()) + "</function>\n</tool_call>"
-    return f"{m.get('reasoning_content') or ''}\n</think>\n\n{m.get('content') or ''}{calls}"
+    return f"{m.get('reasoning_content') or ''}{THINK_END}{m.get('content') or ''}{calls}"
 
 
 def traced(directory: Path, start: float, end: float) -> list[dict]:
@@ -189,6 +195,3 @@ def lookup_rounds(hits: list[bool]) -> list[int]:
         i += run + 1
     return out
 
-
-def level(copied: float) -> str:
-    return [name for name, low in LEVELS if copied >= low][-1]

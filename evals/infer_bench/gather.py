@@ -6,8 +6,10 @@
 A session is one evolving piece of work in one repository of projects.json, started from a real issue. The user is a
 second conversation with the same model (or --user-url's) that sees what a person at the terminal would: its own
 messages, the agent's closing message and which files changed. It writes the opening request and every later one,
-after what just happened; what kind of message comes next (MOVES) is drawn from a seeded list, so that sessions also ask for new text
-and explanations instead of drifting into one habit. Its replies are not part of the recording. The session ends when a
+after what just happened; what kind of message comes next (its moves) is drawn from a seeded list, so that sessions do not
+drift into one habit. --kind sets the work the user asks for, and with it how much the replies copy: `new` (designs,
+explanations, new modules), `mixed` (a developer's day, from an issue on) or `copied` (files rewritten, moved and
+renamed with their text kept). kinds.py checks that they differ. Its replies are not part of the recording. The session ends when a
 prompt reaches --tokens or the agent has no room for another; nothing is compacted on the way.
 
 The agent runs in a sandbox (sandbox.py: Landlock or bubblewrap): it writes only to its session's directory, reads the
@@ -16,7 +18,7 @@ Commits after the issue's are cut from the repository's history, so the fix is n
 `prepare` (clone, virtual environment, the project's own dependencies) needs the network, the session does not.
 
 The set (`SET/sessions.jsonl`, `manifest.json`) holds each conversation once with a row a turn: the messages it had, the
-tokens of the reply, and how much of the reply copies its context (copying.py), the level a run reports it under. The
+tokens of the reply, and how much of the reply copies its context (copying.py). The
 history keeps the model's thinking, as the agent sent it back. The home directory, user and host names of the
 machine are replaced. The raw recordings stay in SET/rec; a session that is there is not recorded again, and one that
 ended early (a timeout, a failed agent) stays out of the set. projects.json lists one task a repository, in the order
@@ -67,13 +69,48 @@ MOVES = {  # what the user does next: (weight, instruction)
                "done this way, what the alternatives and their trade-offs are, what could break."),
     "revise": (2, "Change your mind about something you asked for or agreed to earlier, and say what you want instead."),
 }
+NEW = {
+    "design": (4, "Ask for a written design of a sizeable feature the project does not have, on a subject this session has not touched: "
+                  "the problem, a few different approaches, what each costs, a decision. In prose, in a new document."),
+    "explain": (4, "Ask for a long explanation, in the reply, of a concept or technique behind this kind of software, not of this code, "
+                   "for a reader who has never met it, with examples the agent makes up."),
+    "module": (4, "Ask for a new self-contained module in a new file that needs nothing from the repository, on a subject this session "
+                  "has not touched: an algorithm, a data structure, a small parser, a tool."),
+    "guide": (3, "Ask for a chapter of a guide or an article in a new file, on a subject this session has not touched, with a story or "
+                 "examples of its own."),
+}
+COPIED = {
+    "rewrite": (5, "Name one existing file and ask for it to be written out again in full with one small mechanical change all through it: "
+                   "type annotations on the signatures, sorted functions, another quote style, a renamed variable."),
+    "move": (4, "Ask for some functions, classes or tests to be moved, unchanged, into another file or a new one, written out there in "
+                "full, and taken out of the old one."),
+    "restyle": (3, "Name a test file and ask for it to be written out again in another style (parametrized, plain asserts, fixtures) with "
+                   "every name and value kept."),
+    "rename": (3, "Ask for a name to be changed everywhere it is used, in the code, its tests and its documentation, edit by edit."),
+    "show": (3, "Ask the agent to put into its reply the complete current text of a file or of some functions, word for word, without comments."),
+}
+KINDS = {  # the work of a session: what the user is told about it, how it opens, its moves
+    "mixed": ("", "Write your first message: put the issue in your own words and ask the agent to fix it, with a test.", MOVES),
+    "new": ("\n\nWhat you want in this session is new writing in the agent's own words: designs, explanations, articles and self-contained "
+            "new code. The issue is only where your interest started. Every message asks for one long piece on something the session has not "
+            "touched yet. Never ask for a fix, an edit, a summary or a repeat of what exists, and tell the agent not to quote existing code "
+            "or earlier text.",
+            "Write your first message: take a subject the issue reminds you of and ask for a written design of a sizeable feature around it "
+            "that the project does not have.", NEW),
+    "copied": ("\n\nWhat you want in this session is mechanical maintenance; leave the issue alone. Every message says exactly what to change "
+               "and in which file, so that nothing has to be designed or decided, and all other text stays word for word as it is. The agent "
+               "has to write the result out itself with its file tools, not with sed, a script, cp or git mv: say so. One to three files a "
+               "message, a few hundred lines each, and other files than last time.",
+               "Write your first message: name the file the issue is about and ask for it to be written out again in full with one small "
+               "mechanical change all through it, such as type annotations on the signatures.", COPIED),
+}
 USER = """You are a software developer who works on the open-source project {repo} with a coding agent in a terminal. You \
 write the messages to the agent. The agent can read and change the repository and run commands; you see its closing \
 message and the list of changed files, not every step.
 
 The work starts from this issue:
 
-{issue}
+{issue}{work}
 
 Write as a busy developer types: direct, specific to this code, one to five sentences, no greeting, no thanks, no \
 formatting unless you paste code. The session is one long piece of work that keeps going, so never wrap it up, and do \
@@ -161,15 +198,14 @@ def prepared(project: Project) -> str | None:
 
 
 def next_message(url: str, model: str, project: Project, seen: list[tuple[str, str]], rng: random.Random,
-                 effort: str = "off", room: int = 0) -> tuple[str, str]:
+                 effort: str = "off", room: int = 0, kind: str = "mixed") -> tuple[str, str]:
     """(move, text): the user's next message after `seen`, its messages so far and what each brought. `effort` "off" turns
     thinking off; another level is sent as reasoning_effort, with `room` tokens for it on top of the message's."""
-    system = USER.format(repo=project.spec["repo"], issue=project.spec["issue"])
+    work, order, moves = KINDS[kind]
+    system, move = USER.format(repo=project.spec["repo"], issue=project.spec["issue"], work=work), "open"
     if seen:
-        move = rng.choices(list(MOVES), [w for w, _ in MOVES.values()])[0]
-        order = MOVES[move][1]
-    else:
-        move, order = "open", "Write your first message: put the issue in your own words and ask the agent to fix it, with a test."
+        move = rng.choices(list(moves), [w for w, _ in moves.values()])[0]
+        order = moves[move][1]
     msgs = [{"role": "system", "content": system}]
     ask = "The session starts."
     for said, came in seen:
@@ -220,7 +256,7 @@ def record(project: Project, args, about: dict) -> dict:
     size = 0
     try:
         while end is None:
-            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens)
+            move, said = next_message(args.user_url or args.url, user_model, project, seen, rng, args.user_effort, args.user_thinking_tokens, about["kind"])
             if not said:
                 end = "the user wrote nothing"
                 break
@@ -313,6 +349,14 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def shares(rows: list[dict]) -> dict:
+    """The rows' copying.label numbers over all their tokens."""
+    n = [r["target_output_tokens"] for r in rows]
+    said = [a * (1 - r["thinking"]) for a, r in zip(n, rows)]
+    mean = lambda key, w: round(sum(a * r[key] for a, r in zip(w, rows)) / max(1, sum(w)), 3)  # noqa: E731
+    return {"copied": mean("copied", n), "thinking": mean("thinking", n), "copied_reply": mean("copied_reply", said)}
+
+
 def write_set(out: Path, found: list[tuple[dict, dict]], **about) -> dict:
     tok = copying.tokenizer()
     made = [session(out / "rec" / spec["repo"].split("/")[1], spec, tok) for spec, _ in found]
@@ -322,11 +366,10 @@ def write_set(out: Path, found: list[tuple[dict, dict]], **about) -> dict:
     tokens = sum(r["target_output_tokens"] for r in rows)
     manifest = {"name": "infer-bench sessions", "version": 1, "sha256": digest(path), **about,
                 "issues": json.loads(PROJECTS.read_text())["source"], "turns": len(rows), "output_tokens": tokens,
-                "levels": {n: {"turns": sum(r["level"] == n for r in rows),
-                               "tokens": round(sum(r["target_output_tokens"] for r in rows if r["level"] == n) / tokens, 3)} for n, _ in copying.LEVELS},
+                **shares(rows),
                 "sessions": [{"task_id": s["task_id"], "repo": s["repo"], "license": s["license"], "turns": len(s["rows"]),
                               "user_messages": len(r["messages"]), "end_tokens": s["rows"][-1]["recorded_prompt_tokens"],
-                              "output_tokens": sum(x["target_output_tokens"] for x in s["rows"]), "end": r["end"], "seconds": r["seconds"],
+                              "output_tokens": sum(x["target_output_tokens"] for x in s["rows"]), **shares(s["rows"]), "end": r["end"], "seconds": r["seconds"],
                               "rewritten_turns": sum("messages" in x for x in s["rows"])} for s, (_, r) in zip(made, found)]}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
     return manifest
@@ -376,7 +419,8 @@ def cmd(args) -> int:
     if not args.prepare:
         model = model_of(args.url)
         user_model = model_of(args.user_url) if args.user_url else model
-        if not next_message(args.user_url or args.url, user_model, projects[0], [], random.Random(0), args.user_effort, args.user_thinking_tokens)[1]:
+        if not next_message(args.user_url or args.url, user_model, projects[0], [], random.Random(0), args.user_effort,
+                            args.user_thinking_tokens, args.kind)[1]:
             raise SystemExit(f"infer-bench: {user_model} wrote no opening message as the user in three tries. If it thinks although it is told not "
                              "to, give it --user-effort low and more --user-thinking-tokens")
     work.mkdir(parents=True, exist_ok=True)
@@ -389,7 +433,7 @@ def cmd(args) -> int:
     if args.prepare:
         return 0
     (out / "rec").mkdir(parents=True, exist_ok=True)
-    about = {"model": model, "user_model": user_model, "user_effort": args.user_effort,
+    about = {"kind": args.kind, "model": model, "user_model": user_model, "user_effort": args.user_effort,
              "agent": subprocess.run([str(claude), "--version"], capture_output=True, text=True).stdout.strip(), "tools": TOOLS,
              "seed": args.seed, "target_tokens": args.tokens, "engine_version": args.engine_version}
     with ThreadPoolExecutor(args.parallel) as pool:
@@ -411,13 +455,13 @@ def finish(out: Path, known: list[dict], n: int, limit: int) -> int:
     if not found:
         raise SystemExit(f"infer-bench: {out}/rec holds no complete session")
     found = found[:n]
-    abouts = [e.get("about") or {} for _, e in found]
+    abouts = [{"kind": "mixed", **(e.get("about") or {})} for _, e in found]  # recordings from before there were kinds
     if any(a != abouts[0] for a in abouts):
         raise SystemExit("infer-bench: the sessions were not all recorded the same way (their session.json differ in `about`)")
     m = write_set(out, found, **abouts[0])
-    print(json.dumps({k: m[k] for k in ("turns", "output_tokens", "levels")}))
+    print(json.dumps({k: m[k] for k in ("turns", "output_tokens", "kind", "copied", "thinking", "copied_reply")}))
     for s in m["sessions"]:
-        print(f"{s['repo']:<28} {s['turns']:>4} turns {s['user_messages']:>3} messages {s['end_tokens']:>7} tokens  {s['end']}")
+        print(f"{s['repo']:<28} {s['turns']:>4} turns {s['user_messages']:>3} messages {s['end_tokens']:>7} tokens  {s['copied']:.0%} copied  {s['end']}")
     return 0
 
 
@@ -426,6 +470,8 @@ def add_parser(sub) -> None:
     p.add_argument("--url", help="the server the agent works with (Anthropic Messages)")
     p.add_argument("--out", required=True, help="the set's directory")
     p.add_argument("--sessions", type=int, default=8)
+    p.add_argument("--kind", choices=tuple(KINDS), default="mixed", help="the work asked for: new writing, a developer's mixed day (default), or "
+                   "mechanical changes that keep the text; one --out a kind")
     p.add_argument("--parallel", type=int, default=4, help="sessions at a time (default %(default)s)")
     p.add_argument("--projects", help="only these repositories of projects.json, by name, comma-separated")
     p.add_argument("--tokens", type=int, default=235_000, help="a session ends once a prompt is this long (default %(default)s)")
