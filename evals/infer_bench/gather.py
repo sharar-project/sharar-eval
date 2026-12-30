@@ -385,7 +385,8 @@ def shares(rows: list[dict]) -> dict:
     n = [r["target_output_tokens"] for r in rows]
     said = [a * (1 - r["thinking"]) for a, r in zip(n, rows)]
     mean = lambda key, w: round(sum(a * r[key] for a, r in zip(w, rows)) / max(1, sum(w)), 3)  # noqa: E731
-    return {"copied": mean("copied", n), "thinking": mean("thinking", n), "copied_reply": mean("copied_reply", said)}
+    return {"copied": mean("copied", n), "thinking": mean("thinking", n), "copied_reply": mean("copied_reply", said),
+            "copied_earlier": mean("copied_earlier", said)}
 
 
 def write_set(out: Path, found: list[tuple[dict, dict]], planned: list[dict], **about) -> dict:

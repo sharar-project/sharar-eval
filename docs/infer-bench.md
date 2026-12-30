@@ -47,7 +47,9 @@ sees the replies and writes the next request. Every session starts from a real i
 
 A session's kind is the work its user asks for, in equal parts: **new** (designs, explanations, new modules), **mixed** (issues and
 follow-ups) or **copied** (files rewritten, moved and renamed with their text kept). The share of a reply that an n-gram lookup would
-have guessed from the context is shown beside it and never accepts, drops or relabels a session.
+have guessed from the context is shown beside it and never accepts, drops or relabels a session. `reply` is that share outside the
+thinking, and `from before` leaves out what the thinking of the same turn holds: a model that drafts its answer there and then writes it
+out copies itself, even in new work. Drafters gain from that, so the runs keep it, and a gain on `new` can come from it.
 
 A session that stops under 70% of its length is recorded again, and so is a `new` or `copied` one in which nothing asked for was done
 yet; a `mixed` one may stop within a fix. Each has three tries, and the table that `gather` prints says why tries failed. Thinking

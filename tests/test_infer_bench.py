@@ -270,6 +270,11 @@ def test_a_recorded_session_becomes_a_set(tmp_path, monkeypatch):
     assert shares[1] > 0.8 > 0.3 > max(shares[0], shares[2]) and all(0 < r["thinking"] < 0.5 for r in s["rows"])
     assert m["sessions"][0]["kind"] == s["kind"] == "copied" and 0.3 < m["copied"] < 0.8 and m["sessions"][0]["copied_reply"] == m["copied_reply"] and m["sessions"][0]["rewritten_turns"] == 0
     assert s["messages"][2]["reasoning_content"] == "thought 0" and s["messages"][2]["tool_calls"][0]["function"]["name"] == "Bash"
+    draft = " ".join(f"word{i} says {i * i % 97}" for i in range(80))  # an answer drafted in the thinking copies nothing from before
+    row = {"upto": 1}
+    copying.label({"tools": [], "messages": [{"role": "user", "content": "Write."}], "rows": [row]}, copying.tokenizer(),
+                  lambda _: copying.reply_text({"reasoning_content": draft, "content": draft}))
+    assert row["copied_reply"] > 0.9 and row["copied_earlier"] < row["copied_reply"] - 0.3
     (out / "sessions.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="not what its manifest names"):
         gather.load(out)
