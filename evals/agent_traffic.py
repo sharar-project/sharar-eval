@@ -54,11 +54,24 @@ class Recorder(ThreadingHTTPServer):
         out.mkdir(parents=True, exist_ok=True)
         self.seq = itertools.count(len(list(out.glob("*.req.json.gz"))))
         self.lock = threading.Lock()
+        self.stopped = False
         super().__init__((bind, port), _Handler)
 
-    def index(self, rec: dict) -> None:
-        with self.lock, open(self.out / "index.jsonl", "a") as f:
-            f.write(json.dumps(rec) + "\n")
+    def index(self, rec: dict, raw: list[bytes] | None = None) -> None:
+        with self.lock:
+            if self.stopped:
+                return
+            if raw is not None:
+                (self.out / f"{rec['seq']:06d}.resp.gz").write_bytes(gzip.compress(b"".join(raw)))
+            with open(self.out / "index.jsonl", "a") as f:
+                f.write(json.dumps(rec) + "\n")
+
+    def stop(self) -> None:
+        """Shut down and drop the replies still on their way: by the time they end, another recording may have `out`'s name."""
+        self.shutdown()
+        self.server_close()
+        with self.lock:
+            self.stopped = True
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -104,10 +117,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError) as e:
             rec["client_gone"] = str(e)
-        if n is not None:
-            (out / f"{n:06d}.resp.gz").write_bytes(gzip.compress(b"".join(raw)))
         rec.update(status=resp.status, ttfb=(first - t0) if first else None, t_end=time.time())
-        self.server.index(rec)
+        self.server.index(rec, raw if n is not None else None)
 
     do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = _forward
 

@@ -1,0 +1,576 @@
+text layout
+geometry
+compression
+graph search
+caching
+permissions
+calendars and time zones
+undo and history
+simulation
+colour
+audio
+units of measurement
+search indexes
+state machines
+retries and timeouts
+accounting
+board games
+maps and routes
+spelling
+image formats
+plugins
+backups
+random numbers
+matrices
+puzzles
+job queues
+translation
+voting
+file synchronisation
+error correction
+recommendations
+scheduling
+hyphenation
+font shaping
+bidirectional text
+line breaking
+diffing texts
+merging edits
+regular expressions
+string interning
+Unicode normalisation
+transliteration
+stemming
+keyword extraction
+readability scores
+plagiarism detection
+autocompletion
+fuzzy matching
+phonetic search
+templating
+citations and bibliographies
+tables of contents
+footnotes
+spreadsheets
+forms and validation
+address formats
+phone numbers
+personal names
+pluralisation
+number formatting
+Roman numerals
+Morse code
+Braille
+crosswords
+anagrams
+rhymes
+poetry metre
+sheet music
+convex hulls
+polygon clipping
+triangulation
+curve fitting
+splines
+collision detection
+ray tracing
+projections of the globe
+tessellation
+fractals
+origami folds
+packing boxes
+cutting stock
+floor plans
+bridges and trusses
+gear trains
+knots
+mazes
+terrain generation
+contour lines
+shadows and sundials
+perspective drawing
+camera calibration
+image stitching
+edge detection
+dithering
+colour blindness
+palettes
+histograms
+thumbnails
+steganography
+barcodes
+watermarks
+animation easing
+sprite sheets
+sorting on disk
+heaps
+tries
+skip lists
+bloom filters
+hash tables
+ring buffers
+interval trees
+union-find
+persistent data structures
+ropes for text
+sparse sets
+bit sets
+suffix arrays
+spatial indexes
+cardinality estimates
+quantiles of a stream
+reservoir sampling
+top-k counting
+topological order
+shortest paths
+minimum spanning trees
+maximum flow
+bipartite matching
+graph colouring
+strongly connected components
+travelling salesman
+dynamic programming
+branch and bound
+backtracking
+constraint solving
+SAT solving
+linear programming
+simulated annealing
+genetic algorithms
+hill climbing
+write-ahead logs
+checkpoints
+snapshots
+replication
+leader election
+consensus
+vector clocks
+conflict-free data types
+gossip
+sharding
+consistent hashing
+load balancing
+back pressure
+rate limiting
+circuit breakers
+idempotency
+exactly-once delivery
+sagas
+two-phase commit
+distributed locks
+leases
+clock skew
+heartbeats
+service discovery
+health checks
+graceful shutdown
+hot reload
+rolling upgrades
+feature flags
+canary releases
+blue-green deployment
+chaos testing
+capacity planning
+autoscaling
+cold starts
+query planning
+joins
+column stores
+materialised views
+schema migrations
+soft deletion
+audit trails
+full-text ranking
+pagination
+change data capture
+time series
+geospatial queries
+graph databases
+key-value stores
+transactions and isolation
+deadlocks
+data lineage
+data quality
+deduplicating records
+slowly changing dimensions
+sampling a table
+anonymising data
+retention rules
+archives
+data contracts
+star schemas
+stream windows
+late events
+batch pipelines
+workflow engines
+dead-letter queues
+fan-out feeds
+notification digests
+webhooks
+event sourcing
+tokenisers
+recursive descent
+operator precedence
+grammar ambiguity
+syntax trees
+type inference
+generics
+pattern matching
+macros
+closures
+coroutines
+garbage collection
+reference counting
+memory arenas
+stack machines
+register allocation
+constant folding
+dead code
+inlining
+just-in-time compilation
+bytecode
+decompilers
+linkers
+symbol tables
+debuggers
+profilers
+tracing
+code coverage
+mutation testing
+property-based testing
+fuzzing
+golden files
+flaky tests
+test doubles
+benchmarks
+static analysis
+linters
+code formatters
+dependency resolution
+version numbers
+lock files
+reproducible builds
+monorepos
+code review
+changelogs
+deprecation
+licences
+password storage
+sessions and cookies
+single sign-on
+two-factor codes
+access tokens
+key rotation
+secret sharing
+digital signatures
+certificates
+end-to-end encryption
+zero-knowledge proofs
+block ciphers
+Merkle trees
+secure deletion
+sandboxing
+input sanitising
+cross-site requests
+phishing
+spam filters
+fraud detection
+captchas
+privacy budgets
+consent records
+content moderation
+threat models
+intrusion alerts
+incident response
+on-call rotations
+post-mortems
+routing tables
+congestion control
+packet loss
+domain names
+proxies
+content delivery
+peer-to-peer transfer
+multicast
+video streaming
+adaptive bitrate
+video calls
+chat rooms
+presence
+typing indicators
+e-mail threading
+mailing lists
+offline first
+mesh networks
+sensor networks
+satellite links
+radio channels
+Bluetooth pairing
+remote desktops
+terminal emulators
+command-line flags
+shell completion
+progress bars
+configuration files
+environment variables
+logging
+metrics and dashboards
+alerts
+crash reports
+file watchers
+path handling
+temporary files
+archives and checksums
+disk usage
+file permissions
+printing
+clipboard managers
+window layouts
+keyboard shortcuts
+accessibility
+screen readers
+drag and drop
+dark mode
+responsive pages
+onboarding tours
+empty states
+double-entry books
+invoices
+tax brackets
+currencies
+exchange rates
+interest and loans
+amortisation
+budgets
+expense splitting
+payroll
+stock control
+reorder points
+price discounts
+coupons
+auctions
+order books
+portfolio balance
+options pricing
+insurance claims
+credit scores
+subscriptions
+refunds
+shipping rates
+parcel tracking
+warehouse picking
+delivery rounds
+bin collection
+bus timetables
+train signalling
+air traffic
+airline seating
+hotel bookings
+queues at a counter
+lift control
+traffic lights
+parking
+bike sharing
+ride matching
+electric car charging
+fuel use
+chess openings
+Go scoring
+poker hands
+card shuffling
+dice odds
+tournaments
+rating players
+matchmaking
+sudoku
+nonograms
+Tetris pieces
+platform physics
+enemy behaviour
+dialogue trees
+loot tables
+save games
+replays
+level editors
+procedural stories
+text adventures
+escape rooms
+quizzes
+flash cards
+spaced repetition
+grading essays
+seating plans
+school timetables
+course prerequisites
+library loans
+reading lists
+museum guides
+photo albums
+family trees
+diaries
+habit tracking
+meal plans
+recipes
+shopping lists
+allergens
+nutrition
+gardening calendars
+crop rotation
+beekeeping
+bird counts
+weather stations
+tide tables
+earthquakes
+river levels
+forest fires
+air quality
+solar panels
+home heating
+battery life
+power grids
+smart meters
+heart rate
+sleep stages
+medication reminders
+clinical trials
+epidemics
+vaccination plans
+gene alignment
+protein folding
+phylogenetic trees
+cell counting
+chemical formulas
+reaction balance
+periodic trends
+crystal lattices
+orbits
+star charts
+telescopes
+eclipses
+rockets
+drones
+robot arms
+path following
+Kalman filters
+PID control
+sensor fusion
+signal filters
+Fourier transforms
+wavelets
+speech recognition
+pitch detection
+synthesizers
+drum patterns
+chord progressions
+tuning systems
+noise reduction
+echo cancellation
+music playlists
+subtitles
+dubbing
+lip sync
+linear regression
+decision trees
+clustering
+nearest neighbours
+naive Bayes
+topic models
+word vectors
+attention
+back-propagation
+learning rates
+overfitting
+cross-validation
+imbalanced classes
+calibration
+anomaly detection
+change points
+forecasting
+seasonality
+causal graphs
+A/B tests
+bandits
+survival curves
+Monte Carlo methods
+Markov chains
+hidden states
+queueing theory
+game theory
+information entropy
+hypothesis tests
+confidence intervals
+bootstrap
+survey weights
+missing data
+outliers
+dimension reduction
+feature stores
+model registries
+labelling tools
+human feedback
+explaining predictions
+prime numbers
+modular arithmetic
+continued fractions
+big integers
+floating point
+interval arithmetic
+symbolic algebra
+differentiation
+numerical integration
+differential equations
+root finding
+eigenvalues
+sparse solvers
+finite elements
+fluid flow
+heat flow
+cellular automata
+swarms
+predator and prey
+pendulums
+springs
+optics
+circuits
+logic gates
+adders
+state encodings
+CPU pipelines
+branch prediction
+cache coherence
+virtual memory
+file systems
+device drivers
+interrupts
+boot loaders
+schedulers of an operating system
+containers
+package managers
+cron expressions
+legal clauses
+contracts and signatures
+elections and seats
+petitions
+meeting minutes
+agendas
+travel plans
+packing lists
+lost property
+charity drives
+volunteer shifts
+pet care
+genealogy records
+oral history
+maps of old cities
+coats of arms
+stamps
+coins
+knitting patterns
+sewing sizes
+carpentry cuts
+paint mixing
+pottery kilns
+brewing
+coffee
+tea
+bread
+cheese
